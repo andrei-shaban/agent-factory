@@ -155,9 +155,9 @@
       "baseUrl": "/",
       "adminUrl": "/",
       "redirectUris": [
-        "https://factory.corp.example.com/",
+        "https://factory.corp.example.com/*",
         "https://factory.corp.example.com/oauth2/callback",
-        "https://langfuse.corp.example.com/",
+        "https://langfuse.corp.example.com/*",
         "https://langfuse.corp.example.com/oauth2/callback"
       ],
       "webOrigins": [
@@ -190,7 +190,7 @@
         "saml.server.signature": "false",
         "saml_server_signature": "false",
         "token.response.type.bearer.lower-case": "false",
-        "use.refresh.tokens": "true"
+        "use.refresh.tokens": "false"
       },
       "protocolMappers": [
         {
@@ -220,7 +220,7 @@
             "jsonType.label": "String"
           }
         },
-                {
+        {
           "name": "client-id-mapper",
           "protocol": "openid-connect",
           "protocolMapper": "oidc-usersessionmodel-note-mapper",
@@ -253,7 +253,7 @@
       "description": "OIDC-клиент для Langfuse UI на ВМ №1 (F2). Используется самим Langfuse через NextAuth AUTH_CUSTOM_*.",
       "enabled": true,
       "clientAuthenticatorType": "client-secret",
-      "secret": "${AUTH_KEYCLOAK_CLIENT_SECRET}",
+      "secret": "${AUTH_CUSTOM_CLIENT_SECRET}",
       "standardFlowEnabled": true,
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
@@ -266,7 +266,7 @@
       "baseUrl": "/",
       "adminUrl": "/",
       "redirectUris": [
-        "https://langfuse.corp.example.com/api/auth/callback/keycloak"
+        "https://langfuse.corp.example.com/api/auth/callback/*"
       ],
       "webOrigins": [
         "https://langfuse.corp.example.com"
@@ -325,6 +325,17 @@
             "access.token.claim": "true",
             "claim.name": "realm_roles",
             "jsonType.label": "String"
+          }
+        },
+        {
+          "name": "langfuse-ui-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "langfuse-ui",
+            "id.token.claim": "true",
+            "access.token.claim": "true"
           }
         }
       ],

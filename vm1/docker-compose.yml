@@ -1,3 +1,4 @@
+# vm1/docker-compose.yml
 # ==============================================================================
 # docker-compose.yml — ВМ №1: Периметр, шлюзы, observability, зеркала
 # Production Blueprint v5.2.1
@@ -6,7 +7,7 @@
 # Состав:
 #   - nginx (ingress / SSE-proxy)
 #   - oauth2-proxy + Keycloak (OIDC / LDAP-федерация)
-#   - PostgreSQL — Auth & Observability (только базу Keycloak и Langfuse)
+#   - PostgreSQL — Auth & Observability (только базы Keycloak и Langfuse)
 #   - Redis — Langfuse (noeviction, ACL langfuse_svc)
 #   - Langfuse web + worker (v4) + ClickHouse (26.8 LTS)
 #   - PyPI mirror (доступ только с ВМ №2)
@@ -18,20 +19,20 @@
 #   ../certs/ca/corp-ca.crt              — корпоративный Root CA (публичный)
 #   ../certs/vm1/nginx/server.crt|.key   — TLS nginx (SAN на оба домена)
 #
-# ==============================================================================
+# ------------------------------------------------------------------------------
 # ИНИЦИАЛИЗАЦИЯ БД — ВАЖНО
-# ==============================================================================
+# ------------------------------------------------------------------------------
 # Расширение .sh в целевом пути ОБЯЗАТЕЛЬНО: официальный entrypoint postgres
 # исполняет *.sh как bash-скрипт с доступом к переменным окружения
-# (KEYCLOAK_DB_, LANGFUSE_DB_). Файл *.sql исполняется как SQL и упадёт.
+# (KEYCLOAK_DB_*, LANGFUSE_DB_*). Файл *.sql исполняется как SQL и упадёт.
 # Скрипты выполняются ТОЛЬКО при пустом PGDATA. Для переинициализации:
 #   docker compose down
 #   docker volume rm factory-vm1_postgres-auth-data
 #   docker compose up -d
 #
-# ==============================================================================
+# ------------------------------------------------------------------------------
 # ПОДГОТОВКА ПЕРЕД ПЕРВЫМ СТАРТОМ
-# ==============================================================================
+# ------------------------------------------------------------------------------
 #   1. cp .env.example .env && python init_project.py
 #   2. Проверить ../certs/ (наличие и валидность сертификатов)
 #   3. Положить статику SPA в spa/dist/
@@ -224,7 +225,7 @@ services:
   # REDIS — LANGFUSE (инжест, BullMQ)
   #
   # noeviction — требование BullMQ.
-  # ACL langfuse_svc: паттерн ~* (BullMQ использует bull:, LOCK: и др. префиксы).
+  # ACL langfuse_svc: паттерн ~* (BullMQ использует bull:*, LOCK:* и др. префиксы).
   # ============================================================================
   redis-langfuse:
     image: redis:8-alpine
@@ -298,13 +299,20 @@ services:
       LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
       TELEMETRY_ENABLED: "false"
       LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: "false"
-      # F2: OIDC-федерация через Keycloak (без паролей Langfuse)
-      AUTH_KEYCLOAK_CLIENT_ID: ${AUTH_KEYCLOAK_CLIENT_ID:-langfuse-ui}
-      AUTH_KEYCLOAK_CLIENT_SECRET: ${AUTH_KEYCLOAK_CLIENT_SECRET}
-      AUTH_KEYCLOAK_ISSUER: https://langfuse.corp.example.com
-      AUTH_KEYCLOAK_ALLOW_ACCOUNT_LINKING: "true"
+      # F2: OIDC-федерация через Keycloak (без локальных паролей Langfuse).
+      # Issuer — внутренний URL Keycloak: discovery идёт по Docker-сети,
+      # минуя nginx; браузерные redirect'ы берутся из discovery-документа.
+      AUTH_CUSTOM_CLIENT_ID: ${AUTH_CUSTOM_CLIENT_ID:-langfuse-ui}
+      AUTH_CUSTOM_CLIENT_SECRET: ${AUTH_CUSTOM_CLIENT_SECRET}
+      AUTH_CUSTOM_ISSUER: http://keycloak:8080/auth/realms/factory
+      AUTH_CUSTOM_NAME: "keycloak"
+      AUTH_CUSTOM_SCOPE: "openid profile email groups"
+      AUTH_CUSTOM_ALLOW_ACCOUNT_LINKING: "true"
       AUTH_DISABLE_USERNAME_PASSWORD: "true"
       TZ: ${TZ:-Asia/Yekaterinburg}
+      # Вендорный механизм фильтрации полей token-response (langfuse/langfuse#15758):
+      # Keycloak шлёт refresh_expires_in и not-before-policy, которых нет в Prisma-схеме Account.
+      AUTH_IGNORE_ACCOUNT_FIELDS: "refresh_expires_in,not-before-policy"
     ports:
       - "${VM1_HOST_IP}:3000:3000"
     depends_on:
