@@ -1,7 +1,7 @@
 # vm2/worker/app/tools/generate_sap_template.py
 """
 Generate SAP Template — Инструмент для песочницы gVisor.
-Production Blueprint v5.2
+Production Blueprint v5.3.1.
 
 Назначение:
   - Генерация Excel-шаблона SAP (форма Z_GFL_REGFILSRV) из позиций акта.

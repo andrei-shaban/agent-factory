@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 generate_pki.py — Генерация PKI-инфраструктуры для Factory Agents Platform
-Production Blueprint v5.2.1
+Production Blueprint v5.3.1.
 
 Назначение:
 Генерация корпоративного Root CA и всех необходимых сертификатов
@@ -250,7 +250,7 @@ def build_node_certificate(
 # ОСНОВНАЯ ЛОГИКА
 # ==============================================================================
 def main():
-    parser = argparse.ArgumentParser(description="PKI generator for Factory Agents Platform (Blueprint v5.2.1)")
+    parser = argparse.ArgumentParser(description="PKI generator for Factory Agents Platform (Blueprint v5.3.1.)")
     parser.add_argument("--certs-dir", type=Path, default=DEFAULT_CERTS_DIR, help="Directory for certificates")
     parser.add_argument("--organization", type=str, default="Factory Agents Platform", help="Organization name")
     parser.add_argument("--no-archive", action="store_true", help="Disable archiving of old certificates")
@@ -310,7 +310,7 @@ def main():
     # ==========================================================================
     # ПОЛНАЯ ГЕНЕРАЦИЯ PKI
     # ==========================================================================
-    print(f"\n[PKI] Generator :: Factory Agents Platform (Blueprint v5.2.1)")
+    print(f"\n[PKI] Generator :: Factory Agents Platform (Blueprint v5.3.1.)")
     print(f"   Directory: {certs_dir.resolve()}\n")
 
     if args.seaweedfs_only:

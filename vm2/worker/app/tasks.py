@@ -1,7 +1,7 @@
 # vm2/worker/app/tasks.py
 """
 TaskIQ Tasks — точки входа Worker.
-Production Blueprint v5.2.1 — ВМ №2
+Production Blueprint v5.3.1. — ВМ №2
 
 Пауза детектится по __interrupt__ в результате ainvoke.
 Актуальный interrupt_id сразу пишется в runs. Терминальный статус

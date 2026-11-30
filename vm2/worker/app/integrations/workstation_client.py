@@ -1,7 +1,7 @@
 # vm2/worker/app/integrations/workstation_client.py
 """
 Workstation Client — mTLS-клиент для корпоративной рабочей станции (Этап 2).
-Production Blueprint v5.2 — ВМ №2
+Production Blueprint v5.3.1. — ВМ №2
 
 Назначение:
   - Выполнение бизнес-операций в корпоративных системах (регистрация актов,

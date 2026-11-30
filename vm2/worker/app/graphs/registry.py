@@ -1,7 +1,7 @@
 # vm2/worker/app/graphs/registry.py
 """
 Graph Registry — реестр и оркестратор графов LangGraph.
-Production Blueprint v5.2.1 — ВМ №2
+Production Blueprint v5.3.1. — ВМ №2
 
 Регистрация графов, компиляция с AsyncPostgresSaver (чекпоинты в PG),
 запуск, resume после HITL и чтение состояния для снапшота.

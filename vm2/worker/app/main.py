@@ -1,7 +1,7 @@
 # vm2/worker/app/main.py
 """
 TaskIQ Worker Main — Инициализация брокера, жизненный цикл и регистрация задач.
-Production Blueprint v5.2 — ВМ №2
+Production Blueprint v5.3.1. — ВМ №2
 
 Назначение:
   - Настройка хуков жизненного цикла брокера (startup/shutdown).

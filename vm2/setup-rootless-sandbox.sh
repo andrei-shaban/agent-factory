@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # setup-rootless-sandbox.sh — Provision dedicated rootless Docker daemon for VM2
-# Production Blueprint v5.2.1
+# Production Blueprint v5.3.1.
 # ==============================================================================
 # Выполняется на БОЕВОМ Linux-хосте ВМ №2 (НЕ Docker Desktop/WSL2):
 #   sudo ./setup-rootless-sandbox.sh
