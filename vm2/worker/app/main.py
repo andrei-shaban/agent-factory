@@ -9,7 +9,14 @@ Production Blueprint v5.3.1. — ВМ №2
   - Инициализация пулов соединений и внешних клиентов.
   - Импорт модулей с задачами для их регистрации в брокере.
 
+Интеграция с Langfuse (§5.5):
+  - Langfuse SDK v5.2.0 инициализируется лениво при первом обращении.
+  - При старте воркера выполняется явная инициализация для быстрого
+    обнаружения ошибок конфигурации (ключи, сертификаты, хост).
+  - При завершении выполняется flush + shutdown для гарантии доставки
+    трейсов перед остановкой процесса.
 """
+
 import structlog
 from taskiq import TaskiqState
 
@@ -33,7 +40,10 @@ async def startup(state: TaskiqState) -> None:
     Выполняется один раз при запуске процесса worker.
     """
     settings = get_settings()
-    log = logger.bind(environment=settings.environment, worker_id=getattr(state, "worker_id", "unknown"))
+    log = logger.bind(
+        environment=settings.environment,
+        worker_id=getattr(state, "worker_id", "unknown"),
+    )
     log.info("Worker startup initiated")
 
     # 1. Инициализация LangGraph Checkpoint Saver (PostgreSQL)
@@ -48,8 +58,20 @@ async def startup(state: TaskiqState) -> None:
         log.error("Failed to initialize checkpointer", error=str(e), exc_info=True)
         raise
 
-    # 2. Ленивая инициализация внешних клиентов (первый вызов создаст подключения)
+    # 2. Явная инициализация Langfuse SDK v5.2.0.
+    # Blueprint §5.5: "SDK langfuse==5.2.0 в воркере."
+    # Инициализация при старте позволяет быстро обнаружить ошибки
+    # конфигурации (ключи, сертификаты, хост) до первого рана.
+    try:
+        langfuse_client.get_callback_handler()
+        log.info("Langfuse SDK initialized", host=settings.langfuse_host)
+    except Exception as e:
+        log.error("Failed to initialize Langfuse", error=str(e), exc_info=True)
+        raise
+
+    # 3. Ленивая инициализация внешних клиентов (первый вызов создаст подключения)
     # gpu_client, s3_client, corp_pg_client — создадут подключения при первом вызове.
+
     log.info("Worker startup completed successfully")
 
 
@@ -69,9 +91,15 @@ async def shutdown(state: TaskiqState) -> None:
         # 2. Закрытие HTTP-клиентов и пулов соединений
         await gpu_client.close()
         await corp_pg_client.close()
-        # Flush Langfuse telemetry and close its shared mTLS HTTP client.
-        langfuse_client.flush()
+
+        # 3. Flush + shutdown Langfuse SDK.
+        # Метод close() внутри выполняет:
+        #   - flush() — отправка всех буферизованных трейсов
+        #   - shutdown() — закрытие внутренних очередей
+        #   - закрытие mTLS HTTP клиента
+        # Blueprint §5.7: "OTel-инжест синхронных и фоновых ранов виден."
         await langfuse_client.close()
+
         # s3_client — boto3, не требует явного закрытия
 
         log.info("Worker shutdown completed successfully")

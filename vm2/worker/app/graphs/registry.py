@@ -5,16 +5,24 @@ Production Blueprint v5.3.1. — ВМ №2
 
 Регистрация графов, компиляция с AsyncPostgresSaver (чекпоинты в PG),
 запуск, resume после HITL и чтение состояния для снапшота.
+
+Интеграция с Langfuse (§3.6, §5.5):
+  - CallbackHandler для авто-трейсинга узлов графа.
+  - Детерминированный trace_id из run_id.
+  - session_id = thread_id, user_id из контекста пользователя.
+  - Теги для фильтрации в Langfuse UI.
 """
 import uuid
 from typing import Any, Dict, Optional
 
 import structlog
+from langfuse import get_client, propagate_attributes
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph import StateGraph
 from langgraph.types import Command
 from psycopg_pool import AsyncConnectionPool
 
+from worker.app.integrations import langfuse_client
 from worker.app.settings import Settings, get_settings
 
 logger = structlog.get_logger()
@@ -83,7 +91,21 @@ class GraphRegistry:
         initial_state: Dict[str, Any],
         thread_id: str,
         run_id: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
+        """
+        Запуск графа с чекпоинтами и трейсингом в Langfuse.
+
+        Blueprint §5.5: "trace_id прокидывается в задачи."
+        Blueprint §3.7.2: "Воркер исполняет ран в пользовательском контексте."
+
+        Args:
+            graph_name: Имя зарегистрированного графа.
+            initial_state: Начальное состояние графа.
+            thread_id: Идентификатор треда (= session_id в Langfuse).
+            run_id: Идентификатор рана (= trace_id в Langfuse).
+            user_id: Идентификатор пользователя (из Keycloak).
+        """
         graph = self.get(graph_name)
         if graph is None:
             raise ValueError(f"Graph '{graph_name}' not found in registry")
@@ -95,14 +117,45 @@ class GraphRegistry:
         log.info("Starting graph execution")
 
         compiled = graph.compile(checkpointer=self._checkpointer)
-        config = {"configurable": {"thread_id": thread_id}}
-        try:
-            final_state = await compiled.ainvoke(initial_state, config)
-            log.info("Graph execution finished", status=final_state.get("status", "unknown"))
-            return final_state
-        except Exception as e:
-            log.error("Graph execution failed", error=str(e), exc_info=True)
-            raise
+
+        # --- Langfuse трейсинг (§5.5) ---
+        # Инициализация SDK и создание CallbackHandler
+        handler = langfuse_client.get_callback_handler()
+        trace_id = langfuse_client.create_trace_id(seed=run_id)
+        client = get_client()
+
+        # Оборачиваем вызов графа в контекст трейса с детерминированным trace_id.
+        # Все наблюдения (узлы графа, LLM-вызовы, tools) будут частью этого трейса.
+        with client.start_as_current_observation(
+            as_type="span",
+            name=graph_name,
+            trace_context={"trace_id": trace_id},
+        ) as span:
+            span.update(input=initial_state)
+
+            # Устанавливаем атрибуты трейса: session_id, user_id
+            with propagate_attributes(
+                session_id=thread_id,
+                user_id=user_id,
+            ):
+                config = {
+                    "configurable": {"thread_id": thread_id},
+                    "callbacks": [handler],
+                    "metadata": {
+                        "langfuse_tags": [graph_name, "factory-run"],
+                    },
+                }
+                try:
+                    final_state = await compiled.ainvoke(initial_state, config)
+                    log.info(
+                        "Graph execution finished",
+                        status=final_state.get("status", "unknown"),
+                    )
+                    span.update(output=final_state)
+                    return final_state
+                except Exception as e:
+                    log.error("Graph execution failed", error=str(e), exc_info=True)
+                    raise
 
     async def resume(
         self,
@@ -110,7 +163,21 @@ class GraphRegistry:
         thread_id: str,
         human_response: Dict[str, Any],
         run_id: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
+        """
+        Возобновление графа после HITL-паузы.
+
+        Blueprint §5.5: "trace_id прокидывается в задачи."
+        Blueprint §3.1: "TTL на ключ Stream на горизонт HITL-паузы (30 дней)."
+
+        Args:
+            graph_name: Имя зарегистрированного графа.
+            thread_id: Идентификатор треда (= session_id в Langfuse).
+            human_response: Ответ пользователя из HITL-формы.
+            run_id: Идентификатор рана (= trace_id в Langfuse).
+            user_id: Идентификатор пользователя (из Keycloak).
+        """
         graph = self.get(graph_name)
         if graph is None:
             raise ValueError(f"Graph '{graph_name}' not found in registry")
@@ -122,14 +189,40 @@ class GraphRegistry:
         log.info("Resuming graph after HITL")
 
         compiled = graph.compile(checkpointer=self._checkpointer)
-        config = {"configurable": {"thread_id": thread_id}}
-        try:
-            final_state = await compiled.ainvoke(Command(resume=human_response), config)
-            log.info("Graph resumed", status=final_state.get("status", "unknown"))
-            return final_state
-        except Exception as e:
-            log.error("Graph resume failed", error=str(e), exc_info=True)
-            raise
+
+        # --- Langfuse трейсинг (§5.5) ---
+        handler = langfuse_client.get_callback_handler()
+        trace_id = langfuse_client.create_trace_id(seed=run_id)
+        client = get_client()
+
+        with client.start_as_current_observation(
+            as_type="span",
+            name=f"{graph_name} (resume)",
+            trace_context={"trace_id": trace_id},
+        ) as span:
+            span.update(input=human_response)
+
+            with propagate_attributes(
+                session_id=thread_id,
+                user_id=user_id,
+            ):
+                config = {
+                    "configurable": {"thread_id": thread_id},
+                    "callbacks": [handler],
+                    "metadata": {
+                        "langfuse_tags": [graph_name, "factory-resume"],
+                    },
+                }
+                try:
+                    final_state = await compiled.ainvoke(
+                        Command(resume=human_response), config
+                    )
+                    log.info("Graph resumed", status=final_state.get("status", "unknown"))
+                    span.update(output=final_state)
+                    return final_state
+                except Exception as e:
+                    log.error("Graph resume failed", error=str(e), exc_info=True)
+                    raise
 
     async def get_state(self, graph_name: str, thread_id: str) -> Dict[str, Any]:
         """Актуальное состояние из чекпоинта PG — для снапшота при реконнекте (§3.1)."""

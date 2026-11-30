@@ -7,7 +7,12 @@ Production Blueprint v5.3.1. — ВМ №2
 Актуальный interrupt_id сразу пишется в runs. Терминальный статус
 освобождает thread_locks. Снапшот для реконнекта — из чекпоинта.
 Heartbeat держит thread_locks живым при длительных HITL-паузах.
+
+Интеграция с Langfuse (§5.5):
+  - user_id пробрасывается в graph_registry для атрибута трейса.
+  - trace_id генерируется в registry из run_id (детерминированно).
 """
+
 import asyncio
 from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, Optional
@@ -30,7 +35,6 @@ logger = structlog.get_logger()
 
 TERMINAL_STATUSES = ("SUCCEEDED", "FAILED", "CANCELLED")
 SUCCESS_STATUSES = ("approved", "auto_approved")
-
 HEARTBEAT_INTERVAL_SECONDS = 60
 STALE_LOCK_TTL = timedelta(minutes=5)
 
@@ -119,6 +123,7 @@ async def _finalize_run(run_id: str, thread_id: str, final_state: Dict[str, Any]
         await _update_run_status(run_id, "WAITING_HUMAN", interrupt_id=interrupt_id)
         return {"status": "waiting_human", "run_id": run_id, "thread_id": thread_id,
                 "interrupt_id": interrupt_id}
+
     status = final_state.get("status", "unknown")
     final_status = "SUCCEEDED" if status in SUCCESS_STATUSES else "FAILED"
     await _update_run_status(run_id, final_status)
@@ -132,7 +137,22 @@ async def run_agent_graph(
     thread_id: str,
     graph_name: str,
     initial_state: Optional[Dict[str, Any]] = None,
+    user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
+    """
+    Запуск графа агента.
+
+    Blueprint §3.7.2: "Воркер исполняет ран в пользовательском контексте."
+    Blueprint §5.5: "trace_id прокидывается в задачи."
+
+    Args:
+        run_id: Идентификатор рана (= trace_id в Langfuse).
+        thread_id: Идентификатор треда (= session_id в Langfuse).
+        graph_name: Имя зарегистрированного графа.
+        initial_state: Начальное состояние графа.
+        user_id: Идентификатор пользователя (из Keycloak через Gateway).
+                 Если не передан явно, извлекается из initial_state.
+    """
     log = logger.bind(run_id=run_id, thread_id=thread_id, graph=graph_name)
     log.info("Starting LangGraph execution")
 
@@ -142,14 +162,18 @@ async def run_agent_graph(
         return {"status": "cancelled", "run_id": run_id, "thread_id": thread_id}
 
     await _update_run_status(run_id, "RUNNING")
-
     heartbeat = asyncio.create_task(_heartbeat_loop(run_id))
+
+    # Извлечение user_id: приоритет явному параметру, затем из initial_state
+    resolved_user_id = user_id or (initial_state or {}).get("user_id")
+
     try:
         final_state = await graph_registry.run(
             graph_name=graph_name,
             initial_state=initial_state or {},
             thread_id=thread_id,
             run_id=run_id,
+            user_id=resolved_user_id,
         )
         return await _finalize_run(run_id, thread_id, final_state)
     except RunCancelledError:
@@ -174,7 +198,23 @@ async def resume_agent_graph(
     graph_name: str,
     interrupt_id: str,
     human_response: Dict[str, Any],
+    user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
+    """
+    Возобновление графа после HITL-паузы.
+
+    Blueprint §3.7.2: "Воркер исполняет ран в пользовательском контексте."
+    Blueprint §5.5: "trace_id прокидывается в задачи."
+    Blueprint §3.1: "TTL на ключ Stream на горизонт HITL-паузы (30 дней)."
+
+    Args:
+        run_id: Идентификатор рана (= trace_id в Langfuse).
+        thread_id: Идентификатор треда (= session_id в Langfuse).
+        graph_name: Имя зарегистрированного графа.
+        interrupt_id: Идентификатор прерывания (для верификации).
+        human_response: Ответ пользователя из HITL-формы.
+        user_id: Идентификатор пользователя (из Keycloak через Gateway).
+    """
     log = logger.bind(run_id=run_id, thread_id=thread_id, interrupt_id=interrupt_id)
     log.info("Resuming LangGraph after HITL")
 
@@ -184,14 +224,15 @@ async def resume_agent_graph(
         return {"status": "cancelled", "run_id": run_id, "thread_id": thread_id}
 
     await _update_run_status(run_id, "RUNNING", clear_interrupt=True)
-
     heartbeat = asyncio.create_task(_heartbeat_loop(run_id))
+
     try:
         final_state = await graph_registry.resume(
             graph_name=graph_name,
             thread_id=thread_id,
             human_response=human_response,
             run_id=run_id,
+            user_id=user_id,
         )
         return await _finalize_run(run_id, thread_id, final_state)
     except RunCancelledError:
@@ -211,6 +252,7 @@ async def resume_agent_graph(
 
 @broker.task(task_name="factory.publish_snapshot")
 async def publish_snapshot(run_id: str, thread_id: str, graph_name: str) -> Dict[str, Any]:
+    """Публикация актуального снапшота состояния в Redis Streams для реконнекта (§3.1)."""
     state = await graph_registry.get_state(graph_name, thread_id)
     await event_bus.publish_state_snapshot(thread_id, run_id, state)
     return {"status": "published", "run_id": run_id}
@@ -224,12 +266,19 @@ async def execute_sandbox_tool(
     payload: Dict[str, Any],
     timeout: int = 300,
 ) -> Dict[str, Any]:
+    """
+    Выполнение инструмента в изолированной песочнице (gVisor/runsc).
+
+    Blueprint §3.2: "runsc, --network none, read-only rootfs, cap-drop ALL."
+    """
     log = logger.bind(run_id=run_id, tool=tool_name, image=toolset_image)
     log.info("Starting sandbox execution")
     settings = get_settings()
     sandbox = SandboxClient(settings)
+
     try:
         import json
+
         input_files = {"payload.json": json.dumps(payload, ensure_ascii=False).encode("utf-8")}
         result: SandboxResult = await sandbox.execute_tool(
             image=toolset_image,
@@ -237,8 +286,10 @@ async def execute_sandbox_tool(
             input_files=input_files,
             env={"RUN_ID": run_id, "TOOL_NAME": tool_name},
         )
+
         if result.success:
             from worker.app.integrations import s3_client
+
             artifact_urls = []
             for artifact_name, artifact_bytes in result.artifacts.items():
                 key = f"runs/{run_id}/{tool_name}/{artifact_name}"
@@ -247,11 +298,14 @@ async def execute_sandbox_tool(
                     file_content=artifact_bytes,
                 )
                 artifact_urls.append(url)
+
             return {"status": "succeeded", "tool": tool_name,
                     "artifacts": artifact_urls, "stdout": result.stdout[:1000]}
+
         return {"status": "failed", "tool": tool_name,
                 "error": result.error_message or result.stderr[:500],
                 "exit_code": result.exit_code}
+
     except Exception as e:
         log.error("Sandbox execution error", error=str(e), exc_info=True)
         return {"status": "failed", "tool": tool_name, "error": str(e)}

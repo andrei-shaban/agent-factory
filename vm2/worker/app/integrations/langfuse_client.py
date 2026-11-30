@@ -1,22 +1,28 @@
 # vm2/worker/app/integrations/langfuse_client.py
 """
-Langfuse Client — Клиент для трейсинга через Langfuse.
-Production Blueprint v5.3.1. — ВМ №2
+Langfuse Client — интеграция с Langfuse observability (SDK v5.2.0, OTel-native).
+Production Blueprint v5.3.1 — ВМ №2
 
 Назначение:
-  - Инициализация Langfuse SDK для трейсинга графов LangGraph.
-  - Создание trace для каждого run_id.
-  - Интеграция с LangGraph через callbacks (опционально).
-  - Отправка трейсов в Langfuse web (ВМ №1).
+  - Инициализация Langfuse SDK v5.2.0 для трейсинга графов.
+  - Предоставление CallbackHandler для LangGraph (авто-трейсинг узлов).
+  - Инжест через OTel-эндпоинт /api/public/otel/v1/traces (§3.6).
+  - mTLS клиентским сертификатом воркера (§3.4).
+  - trace_id прокидывается в задачи (§5.5).
 
-Использует langfuse SDK (уже есть в зависимостях gateway/requirements.txt).
+Совместимость:
+  - langfuse==5.2.0 (Python SDK v5, OTel-native)
+  - Langfuse server v4.59.0+ (§3.6)
+  - Python >=3.11 (Blueprint: Python 3.14)
+  - langchain-core>=1 (§3.6: langgraph 1.2.24)
 """
 
-from typing import Any, Dict, Optional
+from typing import Optional
 
 import httpx
 import structlog
-from langfuse import Langfuse
+from langfuse import Langfuse, get_client
+from langfuse.langchain import CallbackHandler
 
 from worker.app.settings import Settings, get_settings
 
@@ -25,164 +31,118 @@ logger = structlog.get_logger()
 
 class LangfuseClient:
     """
-    Клиент для Langfuse observability.
+    Обёртка над Langfuse SDK v5.2.0 для воркера.
 
-    Создаёт traces, spans и события для каждого запуска графа.
+    Задачи:
+      1. Инициализация глобального singleton Langfuse с mTLS.
+      2. Создание CallbackHandler для LangGraph (авто-трейсинг).
+      3. Управление жизненным циклом: flush / shutdown.
+
+    Blueprint §5.5: "SDK langfuse==5.2.0 в воркере, trace_id прокидывается в задачи."
+    Blueprint §3.6: "Инжест — OTel-эндпоинт /api/public/otel/v1/traces."
+    Blueprint §3.4: "mTLS клиентским сертификатом воркера."
     """
 
     def __init__(self, settings: Optional[Settings] = None):
         self.settings = settings or get_settings()
-        self._client: Optional[Langfuse] = None
         self._http_client: Optional[httpx.Client] = None
+        self._initialized: bool = False
 
-    def _get_client(self) -> Langfuse:
-        """Ленивая инициализация Langfuse клиента."""
-        if self._client is None:
-            self._http_client = httpx.Client(
-                verify=self.settings.langfuse_ca_cert_path,
-                cert=(self.settings.langfuse_client_cert_path, self.settings.langfuse_client_key_path),
-                timeout=30.0,
-                trust_env=False,
-            )
-            self._client = Langfuse(
-                public_key=self.settings.langfuse_public_key,
-                secret_key=self.settings.langfuse_secret_key,
-                host=self.settings.langfuse_host,
-                httpx_client=self._http_client,
-                debug=False,
-            )
-            logger.info("Langfuse client initialized", host=self.settings.langfuse_host)
-        return self._client
-
-    def create_trace(
-            self,
-            run_id: str,
-            thread_id: str,
-            graph_name: str,
-            user_id: str,
-            metadata: Optional[Dict[str, Any]] = None,
-    ) -> Any:
+    def _init_sdk(self) -> None:
         """
-        Создание trace для запуска графа.
+        Ленивая инициализация глобального Langfuse singleton с mTLS.
 
-        Args:
-            run_id: Идентификатор запуска (trace_id в Langfuse).
-            thread_id: Идентификатор треда (session_id в Langfuse).
-            graph_name: Имя графа (name в Langfuse).
-            user_id: Идентификатор пользователя.
-            metadata: Дополнительные метаданные.
+        Конструктор Langfuse() регистрирует экземпляр как глобальный клиент.
+        Последующие вызовы get_client() возвращают этот же экземпляр.
+        SDK v5 отправляет трейсы через OTel-эндпоинт /api/public/otel/v1/traces.
+        """
+        if self._initialized:
+            return
+
+        # mTLS HTTP-клиент для инжеста трейсов (§3.4)
+        self._http_client = httpx.Client(
+            verify=self.settings.langfuse_ca_cert_path,
+            cert=(
+                self.settings.langfuse_client_cert_path,
+                self.settings.langfuse_client_key_path,
+            ),
+            timeout=30.0,
+            trust_env=False,
+        )
+
+        # Инициализация глобального Langfuse клиента (§3.6).
+        # Конструктор регистрирует его как singleton для get_client().
+        Langfuse(
+            public_key=self.settings.langfuse_public_key,
+            secret_key=self.settings.langfuse_secret_key,
+            host=self.settings.langfuse_host,
+            httpx_client=self._http_client,
+        )
+
+        self._initialized = True
+        logger.info(
+            "Langfuse SDK v5 initialized",
+            host=self.settings.langfuse_host,
+        )
+
+    def get_callback_handler(self) -> CallbackHandler:
+        """
+        Создание CallbackHandler для LangGraph.
+
+        Handler автоматически наследует текущий контекст трейса
+        (trace_id, session_id, user_id), заданный через
+        propagate_attributes() или start_as_current_observation()
+        в вызывающем коде (registry.py).
 
         Returns:
-            Объект Langfuse trace.
+            CallbackHandler для передачи в config={"callbacks": [handler]}.
         """
-        client = self._get_client()
+        self._init_sdk()
+        return CallbackHandler()
 
-        trace = client.trace(
-            id=run_id,
-            name=graph_name,
-            session_id=thread_id,
-            user_id=user_id,
-            metadata=metadata or {},
-        )
-
-        logger.debug("Trace created", run_id=run_id, graph_name=graph_name)
-        return trace
-
-    def create_span(
-            self,
-            trace: Any,
-            name: str,
-            input_data: Optional[Dict[str, Any]] = None,
-            metadata: Optional[Dict[str, Any]] = None,
-    ) -> Any:
+    @staticmethod
+    def create_trace_id(seed: str) -> str:
         """
-        Создание span внутри trace (для узла графа).
+        Генерация детерминированного trace_id из seed (run_id).
+
+        Blueprint §5.5: "trace_id прокидывается в задачи."
+        Обеспечивает группировку всех наблюдений одного рана в единый трейс.
 
         Args:
-            trace: Родительский trace объект.
-            name: Имя span (например, имя узла графа).
-            input_data: Входные данные узла.
-            metadata: Дополнительные метаданные.
+            seed: Строка-основа (обычно run_id).
 
         Returns:
-            Объект Langfuse span.
+            Детерминированный trace_id (hex, 32 символа).
         """
-        span = trace.span(
-            name=name,
-            input=input_data or {},
-            metadata=metadata or {},
-        )
-
-        logger.debug("Span created", trace_id=trace.id, span_name=name)
-        return span
-
-    def end_span(
-            self,
-            span: Any,
-            output_data: Optional[Dict[str, Any]] = None,
-            status: str = "success",
-    ) -> None:
-        """
-        Завершение span.
-
-        Args:
-            span: Объект span.
-            output_data: Выходные данные узла.
-            status: Статус выполнения ("success" или "error").
-        """
-        span.end(
-            output=output_data or {},
-            status=status,
-        )
-
-        logger.debug("Span ended", span_name=span.name, status=status)
-
-    def create_event(
-            self,
-            trace: Any,
-            name: str,
-            input_data: Optional[Dict[str, Any]] = None,
-            output_data: Optional[Dict[str, Any]] = None,
-            metadata: Optional[Dict[str, Any]] = None,
-    ) -> None:
-        """
-        Создание события в trace (для дискретных действий).
-
-        Args:
-            trace: Родительский trace объект.
-            name: Имя события.
-            input_data: Входные данные.
-            output_data: Выходные данные.
-            metadata: Дополнительные метаданные.
-        """
-        trace.event(
-            name=name,
-            input=input_data or {},
-            output=output_data or {},
-            metadata=metadata or {},
-        )
-
-        logger.debug("Event created", trace_id=trace.id, event_name=name)
+        return Langfuse.create_trace_id(seed=seed)
 
     def flush(self) -> None:
-        """Принудительная отправка всех трейсов в Langfuse."""
-        if self._client:
-            self._client.flush()
+        """Принудительная отправка всех буферизованных трейсов в Langfuse."""
+        if not self._initialized:
+            return
+        try:
+            get_client().flush()
             logger.debug("Langfuse traces flushed")
+        except Exception as e:
+            logger.warning("Langfuse flush failed", error=str(e))
 
     def shutdown(self) -> None:
-        """Сбросить телеметрию перед закрытием SDK клиента."""
-        if self._client:
-            self._client.flush()
-            self._client.shutdown()
-            self._client = None
-        if self._http_client:
-            self._http_client.close()
-            self._http_client = None
-        logger.info("Langfuse client shut down")
+        """Flush + shutdown SDK. Закрывает внутренние очереди и соединения."""
+        if not self._initialized:
+            return
+        try:
+            get_client().shutdown()
+            logger.info("Langfuse SDK shut down")
+        except Exception as e:
+            logger.warning("Langfuse shutdown error", error=str(e))
+        finally:
+            if self._http_client:
+                self._http_client.close()
+                self._http_client = None
+            self._initialized = False
 
     async def close(self) -> None:
-        """Закрыть Langfuse SDK и переданный mTLS HTTP-клиент."""
+        """Async-обёртка для совместимости с shutdown hook в main.py."""
         self.shutdown()
 
 

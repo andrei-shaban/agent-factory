@@ -38,14 +38,25 @@ class Settings(BaseSettings):
     redis_factory_tls: bool = Field(default=False)
 
     # ==============================================================================
-    # LANGFUSE (ВМ №1)
+    # LANGFUSE (ВМ №1) — SDK 5.2.0, OTel-native
     # ==============================================================================
+    # Blueprint §3.6: "Клиентский SDK — 5.2.0."
+    # Blueprint §3.4: "Инжест — отдельный server_name на 443, mTLS."
     langfuse_public_key: str = Field(default="")
     langfuse_secret_key: str = Field(default="")
     langfuse_host: str = Field(default="https://langfuse-ingest.corp.example.com")
     langfuse_client_cert_path: str = Field(default="/etc/certs/vm2-client.crt")
     langfuse_client_key_path: str = Field(default="/etc/certs/vm2-client.key")
     langfuse_ca_cert_path: str = Field(default="/etc/certs/ca.crt")
+    # Debug-режим SDK (подробный вывод в лог). Использовать только для
+    # диагностики инцидентов (§5.8), не для постоянной эксплуатации.
+    langfuse_debug: bool = Field(default=False)
+    # Доля трейсов, отправляемых в Langfuse (0.0–1.0). 1.0 = все трейсы.
+    # Использовать < 1.0 для снижения нагрузки на инжест при высоком потоке.
+    langfuse_sample_rate: float = Field(default=1.0, ge=0.0, le=1.0)
+    # Сжатие батчей трейсов при отправке ("gzip" | "none").
+    # Установить "none", если промежуточный прокси отклоняет сжатые запросы.
+    langfuse_otel_compression: str = Field(default="gzip")
 
     # ==============================================================================
     # SEAWEEDFS / S3 (ВМ №2)
@@ -93,12 +104,10 @@ class Settings(BaseSettings):
     sandbox_pids_limit: int = Field(default=256)
     sandbox_timeout: int = Field(default=300)
     docker_host: str = Field(default="tcp://docker-socket-proxy:2375")
-
     # E3: хостовой путь к wheel-cache (bind-mount, общий с sandbox-демоном)
     wheel_cache_host_path: str = Field(default="/srv/factory/wheel-cache")
     # E1/E2: корень per-run каталогов на хосте
     sandbox_runs_host_path: str = Field(default="/srv/factory/runs")
-
     # E7: toolset-образы по digest (фиксируются deploy-toolsets.sh)
     toolset_image_excel: str = Field(
         default="factory/toolset-excel:1.0.0"

@@ -42,7 +42,7 @@ services:
     image: factory/gateway:1.0.0
     container_name: vm2-worker
     restart: unless-stopped
-    entrypoint: ["taskiq", "worker", "worker.app.main:broker", "--fs-discover", "worker.app.tasks"]
+    entrypoint: [ "taskiq", "worker", "worker.app.main:broker", "--fs-discover", "worker.app.tasks" ]
     environment:
       ENVIRONMENT: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
@@ -51,15 +51,19 @@ services:
       REDIS_FACTORY_URL: rediss://agui_svc:${REDIS_FACTORY_ACL_PASSWORD}@redis-factory:6379/0?ssl_ca_certs=/etc/certs/corp-ca.crt
       REDIS_FACTORY_PASSWORD: ${REDIS_FACTORY_PASSWORD}
       REDIS_FACTORY_TLS: "true"
+      # mTLS сертификаты для Langfuse инжеста
       LANGFUSE_CA_CERT_PATH: /etc/certs/corp-ca.crt
       LANGFUSE_CLIENT_CERT_PATH: /etc/certs/vm2-client.crt
       LANGFUSE_CLIENT_KEY_PATH: /etc/certs/vm2-client.key
       # PostgreSQL Runtime — локально (без TLS, внутри Docker-сети)
       POSTGRES_RUNTIME_URL: postgresql://${WORKER_DB_USER}:${WORKER_DB_PASSWORD}@vm2-postgres:5432/factory
-      # Langfuse (ВМ №1)
+      # Langfuse (ВМ №1) — SDK 5.2.0, OTel-native
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
-      LANGFUSE_HOST: https://langfuse-ingest.corp.example.com
+      LANGFUSE_HOST: ${LANGFUSE_HOST}
+      LANGFUSE_DEBUG: ${LANGFUSE_DEBUG:-false}
+      LANGFUSE_SAMPLE_RATE: ${LANGFUSE_SAMPLE_RATE:-1.0}
+      LANGFUSE_OTEL_COMPRESSION: ${LANGFUSE_OTEL_COMPRESSION:-gzip}
       # SeaweedFS S3 — локально
       SEAWEED_S3_ENDPOINT: ${SEAWEED_S3_ENDPOINT}
       SEAWEED_S3_ACCESS_KEY: ${S3_ACCESS_KEY}
