@@ -17,7 +17,7 @@
 # ------------------------------------------------------------------------------
 # СЕРТИФИКАТЫ — централизованное хранилище D:\agent-factory\certs\
 # ------------------------------------------------------------------------------
-#   ../certs/ca/corp-ca.crt                — корпоративный Root CA (публичный)
+#   ../certs/ca/corp-ca.crt                 — корпоративный Root CA (публичный)
 #   ../certs/vm2/client/vm2-client.crt|.key — клиентский сертификат воркера (mTLS)
 #   ../certs/vm2/pg/pg-server.crt|.key      — серверный TLS PostgreSQL
 #   ../certs/vm2/redis/redis.crt|.key       — серверный TLS Redis
@@ -31,6 +31,7 @@
 name: factory-vm2
 
 services:
+
   # ============================================================================
   # WORKER / LANGGRAPH
   # ============================================================================
@@ -42,7 +43,7 @@ services:
     image: factory/gateway:1.0.0
     container_name: vm2-worker
     restart: unless-stopped
-    entrypoint: [ "taskiq", "worker", "worker.app.main:broker", "--fs-discover", "worker.app.tasks" ]
+    entrypoint: ["taskiq", "worker", "worker.app.main:broker", "--fs-discover", "worker.app.tasks"]
     environment:
       ENVIRONMENT: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
@@ -152,8 +153,8 @@ services:
   # Blueprint §3.1: "TLS + scram-sha-256" для маршрута ВМ №1 → ВМ №2.
   #
   # G1: собственный pg_hba.conf — добавляет правило REPLICATION для backup_user,
-  # без которого pg_basebackup из контейнера backup получает
-  # "no pg_hba.conf entry for replication connection".
+  #     без которого pg_basebackup из контейнера backup получает
+  #     "no pg_hba.conf entry for replication connection".
   # ============================================================================
   postgres-runtime:
     image: pgvector/pgvector:pg17
@@ -547,7 +548,7 @@ services:
 networks:
   internal:
     driver: bridge
-    # Worker needs controlled egress to GPU/VM4.
+  # Worker needs controlled egress to GPU/VM4.
   cross-vm:
     name: factory-cross-vm
     external: true

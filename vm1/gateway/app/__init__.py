@@ -1,3 +1,4 @@
+# vm1/gateway/app/__init__.py
 """
 AG-UI Gateway — FastAPI application package.
 
