@@ -17,14 +17,28 @@ Production Blueprint v5.3.1 — ВМ №2
   - langchain-core>=1 (§3.6: langgraph 1.2.24)
 """
 
+import os
 from typing import Optional
 
 import httpx
 import structlog
-from langfuse import Langfuse, get_client
-from langfuse.langchain import CallbackHandler
 
 from worker.app.settings import Settings, get_settings
+
+# OTel OTLP-экспортер (requests) читает пути mTLS-сертификатов из env при импорте SDK
+_boot_settings = get_settings()
+if _boot_settings.langfuse_ca_cert_path:
+    os.environ.setdefault("OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE", _boot_settings.langfuse_ca_cert_path)
+    os.environ.setdefault("OTEL_EXPORTER_OTLP_CERTIFICATE", _boot_settings.langfuse_ca_cert_path)
+if _boot_settings.langfuse_client_cert_path:
+    os.environ.setdefault("OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE", _boot_settings.langfuse_client_cert_path)
+    os.environ.setdefault("OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE", _boot_settings.langfuse_client_cert_path)
+if _boot_settings.langfuse_client_key_path:
+    os.environ.setdefault("OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY", _boot_settings.langfuse_client_key_path)
+    os.environ.setdefault("OTEL_EXPORTER_OTLP_CLIENT_KEY", _boot_settings.langfuse_client_key_path)
+
+from langfuse import Langfuse, get_client  # noqa: E402
+from langfuse.langchain import CallbackHandler  # noqa: E402
 
 logger = structlog.get_logger()
 
@@ -59,7 +73,7 @@ class LangfuseClient:
         if self._initialized:
             return
 
-        # mTLS HTTP-клиент для инжеста трейсов (§3.4)
+        # mTLS HTTP-клиент для REST-вызовов SDK (§3.4)
         self._http_client = httpx.Client(
             verify=self.settings.langfuse_ca_cert_path,
             cert=(

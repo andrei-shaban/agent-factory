@@ -48,9 +48,7 @@ ENV LC_ALL=C.UTF-8
 #   aws-cli — S3 uploads (Signature v4)
 #   tar, gzip — архивация
 # ------------------------------------------------------------------------------
-RUN --mount=type=cache,target=/var/cache/apk,sharing=locked,id=apk-cache \
-    set -eux; \
-    apk update; \
+RUN set -eux; \
     apk add --no-cache \
         bash \
         curl \

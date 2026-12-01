@@ -170,7 +170,7 @@ COPY --link --from=builder /opt/venv /opt/venv
 # ------------------------------------------------------------------------------
 # Копируется ПОСЛЕДНИМ: изменения кода не инвалидируют кэш установки
 # зависимостей и системных пакетов.
-COPY --link gateway/app/ ./app/
+COPY --link --chown=0:0 gateway/app/ ./app/
 
 # ------------------------------------------------------------------------------
 # Создание непривилегированного пользователя
@@ -182,7 +182,7 @@ COPY --link gateway/app/ ./app/
 RUN groupadd --system --gid 10001 factory \
     && useradd --system --uid 10001 --gid factory --home /app --shell /bin/false factory \
     && mkdir -p /app/wheel-cache /app/tmp \
-    && chown -R factory:factory /app
+    && chown factory:factory /app/tmp
 
 USER factory:factory
 

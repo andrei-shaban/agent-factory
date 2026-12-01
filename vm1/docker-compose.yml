@@ -349,6 +349,7 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://${LANGFUSE_DB_USER}:${LANGFUSE_DB_PASSWORD_URLENCODED}@postgres-auth:5432/langfuse
+      NODE_EXTRA_CA_CERTS: /etc/certs/corp-ca.crt
       SALT: ${LANGFUSE_SALT}
       ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY}
       CLICKHOUSE_URL: http://clickhouse:8123

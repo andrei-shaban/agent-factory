@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     # ==============================================================================
     # SEAWEEDFS / S3 (ВМ №2)
     # ==============================================================================
-    seaweed_s3_endpoint: str = Field(default="http://seaweedfs-s3:8333")
+    seaweed_s3_endpoint: str = Field(default="https://seaweedfs-s3:8333")
     seaweed_s3_access_key: str = Field(default="")
     seaweed_s3_secret_key: str = Field(default="")
     seaweed_s3_bucket_factory: str = Field(default="factory-artifacts")
