@@ -1,0 +1,7 @@
+# The backup image needs only its scripts and crontab; exclude mounted/runtime data.
+*
+!Dockerfile
+!backup.sh
+!backup-redis.sh
+!backup-seaweedfs.sh
+!crontab

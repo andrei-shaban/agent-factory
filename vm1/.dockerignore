@@ -1,0 +1,7 @@
+# Build only the Gateway inputs; exclude secrets, runtime data and unrelated services.
+**
+!gateway/
+!gateway/Dockerfile
+!gateway/requirements.txt
+!gateway/app/
+!gateway/app/**
