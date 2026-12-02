@@ -1,20 +1,4 @@
 # vm1/gateway/app/main.py
-"""
-AG-UI Gateway — FastAPI-приложение периметра ВМ №1.
-Production Blueprint v5.3.1
-
-приём RunAgentInput от браузерных клиентов через nginx (auth_request);
-атомарный входной барьер: runs + thread_locks (дубликат/занятый тред → 409);
-stale-локи (heartbeat воркера не пришёл 5+ мин) освобождаются автоматически;
-постановка задач и resume в очередь Redis фабрики (TaskIQ ListQueueBroker);
-SSE-relay из per-run ленты agui:run:{run_id}:events (XREAD BLOCK);
-реконнект по Last-Event-ID; снапшот при пустой ленте запрашивается у воркера;
-завершение потока по терминальному статусу реестра (C5);
-resume HITL с идемпотентностью через interrupt_decisions;
-кооперативная отмена ранов.
-Трейсинг Langfuse подключается на этапе 11 (D7).
-"""
-
 import asyncio
 import logging
 import uuid
@@ -62,7 +46,6 @@ class Settings(BaseSettings):
         "postgresql://factory_gateway:password@10.0.0.2:5432/factory?sslmode=require"
     )
     stale_lock_ttl_minutes: int = 5
-
     model_config = {"env_file": ".env", "extra": "ignore"}
 
 
@@ -73,7 +56,6 @@ TASK_RUN_AGENT = "factory.run_agent"
 TASK_RESUME_RUN = "factory.resume_run"
 TASK_PUBLISH_SNAPSHOT = "factory.publish_snapshot"
 
-# Терминальные состояния реестра и типы терминальных событий ленты.
 TERMINAL_RUN_STATUSES = ("SUCCEEDED", "FAILED", "CANCELLED")
 ACTIVE_RUN_STATUSES = ("QUEUED", "RUNNING", "WAITING_HUMAN")
 TERMINAL_EVENT_TYPES = ("RUN_FINISHED", "RUN_ERROR", "RUN_FAILED")
@@ -203,7 +185,6 @@ async def health():
 
 
 async def _fetch_run_state(run_id: str) -> Optional[dict]:
-    """Статус и ошибка рана из реестра (для терминального завершения потока, C5)."""
     async with app.state.pg_pool.connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute("SELECT status, error FROM runs WHERE run_id = %s", (run_id,))
@@ -211,11 +192,6 @@ async def _fetch_run_state(run_id: str) -> Optional[dict]:
 
 
 def _terminal_sse(run_id: str, status: str, error: Optional[str]) -> str:
-    """
-    Синтез терминального события из реестра, когда лента пуста/тримнута.
-    Без `id:` — это сигнал закрытия потока, он не двигает Last-Event-ID
-    и не нарушает дедупликацию контентных событий по Stream ID.
-    """
     if status == "SUCCEEDED":
         event_type = "RUN_FINISHED"
         payload = {"run_id": run_id, "status": status}
@@ -229,17 +205,13 @@ async def _sse_loop(stream_key: str, last_id: str, run_id: str) -> AsyncGenerato
     try:
         while True:
             result = await app.state.redis.xread({stream_key: last_id}, count=100, block=10000)
-
             if not result:
-                # C5: ран завершён, а событий больше нет (лента тримнута/истекла) —
-                # закрываем поток терминальным событием вместо вечного heartbeat.
                 row = await _fetch_run_state(run_id)
                 if row and row["status"] in TERMINAL_RUN_STATUSES:
                     yield _terminal_sse(run_id, row["status"], row["error"])
                     return
                 yield ": heartbeat\n\n"
                 continue
-
             for _, messages in result:
                 for msg_id, msg_data in messages:
                     last_id = msg_id
@@ -272,7 +244,6 @@ async def _resolve_run_for_thread(thread_id: str) -> Optional[str]:
 
 
 async def _free_stale_lock(conn, thread_id: str) -> None:
-    """Освобождает thread_locks, у которых heartbeat не приходил > TTL."""
     async with conn.cursor() as cur:
         await cur.execute(
             "DELETE FROM thread_locks WHERE thread_id = %s AND locked_at < NOW() - make_interval(mins => %s)",
@@ -285,9 +256,13 @@ async def run_agent(input: RunAgentInput, request: Request):
     user = request.headers.get("X-Forwarded-User", "anonymous")
     graph_name = str(input.context.get("graph_name") or settings.default_graph_name)
     now = datetime.now(timezone.utc)
-
-    logger.info("RunAgentInput received", thread_id=input.thread_id,
-                run_id=input.run_id, user=user, graph_name=graph_name)
+    logger.info(
+        "RunAgentInput received",
+        thread_id=input.thread_id,
+        run_id=input.run_id,
+        user=user,
+        graph_name=graph_name,
+    )
 
     run_payload = {
         "graph_name": graph_name,
@@ -303,15 +278,16 @@ async def run_agent(input: RunAgentInput, request: Request):
             async with conn.transaction():
                 async with conn.cursor() as cur:
                     await _free_stale_lock(conn, input.thread_id)
-
                     await cur.execute(
                         """
                         INSERT INTO runs (run_id, thread_id, status, "user", payload, created_at, updated_at)
                         VALUES (%s,%s,%s,%s,%s,%s,%s)
                         ON CONFLICT (run_id) DO NOTHING
                         """,
-                        (input.run_id, input.thread_id, "QUEUED", user,
-                         orjson.dumps(run_payload).decode("utf-8"), now, now),
+                        (
+                            input.run_id, input.thread_id, "QUEUED", user,
+                            orjson.dumps(run_payload).decode("utf-8"), now, now,
+                        ),
                     )
                     if cur.rowcount == 0:
                         raise HTTPException(status_code=409, detail="Duplicate run_id")
@@ -358,7 +334,11 @@ async def run_agent(input: RunAgentInput, request: Request):
     return StreamingResponse(
         _sse_loop(_stream_key(input.run_id), "0-0", input.run_id),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 
@@ -371,9 +351,13 @@ async def reconnect_events(thread_id: str, request: Request, last_event_id: Opti
 
     key = _stream_key(run_id)
     start_id = request.headers.get("Last-Event-ID") or last_event_id or "0-0"
-
-    logger.info("Reconnect requested", thread_id=thread_id, run_id=run_id,
-                last_event_id=start_id, user=user)
+    logger.info(
+        "Reconnect requested",
+        thread_id=thread_id,
+        run_id=run_id,
+        last_event_id=start_id,
+        user=user,
+    )
 
     async def gen():
         caught = await app.state.redis.xread({key: start_id}, count=100)
@@ -381,7 +365,6 @@ async def reconnect_events(thread_id: str, request: Request, last_event_id: Opti
         status = row["status"] if row else None
 
         if not caught:
-            # C5: терминальный ран без событий — сразу закрываем поток.
             if status in TERMINAL_RUN_STATUSES:
                 yield _terminal_sse(run_id, status, row["error"])
                 return
@@ -394,15 +377,23 @@ async def reconnect_events(thread_id: str, request: Request, last_event_id: Opti
     return StreamingResponse(
         gen(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 
 @app.post("/api/threads/{thread_id}/resume")
 async def resume_run(thread_id: str, resume_req: ResumeRequest, request: Request):
     user = request.headers.get("X-Forwarded-User", "anonymous")
-    logger.info("Resume requested", thread_id=thread_id,
-                interrupt_id=resume_req.interrupt_id, user=user)
+    logger.info(
+        "Resume requested",
+        thread_id=thread_id,
+        interrupt_id=resume_req.interrupt_id,
+        user=user,
+    )
 
     active_run_id = None
     graph_name = settings.default_graph_name
@@ -420,7 +411,6 @@ async def resume_run(thread_id: str, resume_req: ResumeRequest, request: Request
                         (thread_id,),
                     )
                     active = await cur.fetchone()
-
                     if not active:
                         await cur.execute(
                             "SELECT status FROM runs WHERE thread_id=%s AND interrupt_id=%s",
@@ -432,7 +422,10 @@ async def resume_run(thread_id: str, resume_req: ResumeRequest, request: Request
                                 status_code=409,
                                 detail=f"Interrupt already processed: {prior['status']}",
                             )
-                        raise HTTPException(status_code=404, detail="No running run found for this thread")
+                        raise HTTPException(
+                            status_code=404,
+                            detail="No running run found for this thread",
+                        )
 
                     active_run_id = active["run_id"]
                     current_interrupt_id = active["interrupt_id"]
@@ -448,11 +441,16 @@ async def resume_run(thread_id: str, resume_req: ResumeRequest, request: Request
                         VALUES (%s,%s,%s,%s)
                         ON CONFLICT (run_id, interrupt_id) DO NOTHING
                         """,
-                        (str(active_run_id), resume_req.interrupt_id, user,
-                         orjson.dumps(resume_req.value).decode("utf-8")),
+                        (
+                            str(active_run_id), resume_req.interrupt_id, user,
+                            orjson.dumps(resume_req.value).decode("utf-8"),
+                        ),
                     )
                     if cur.rowcount == 0:
-                        raise HTTPException(status_code=409, detail="Interrupt decision already recorded")
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Interrupt decision already recorded",
+                        )
 
                     await cur.execute(
                         "UPDATE runs SET interrupt_id=%s, updated_at=%s WHERE run_id=%s",
@@ -465,18 +463,27 @@ async def resume_run(thread_id: str, resume_req: ResumeRequest, request: Request
         raise HTTPException(status_code=500, detail="Failed to update run status")
 
     try:
-        await _proxy_resume_run.kiq(str(active_run_id), thread_id, graph_name,
-                                    resume_req.interrupt_id, resume_req.value)
-        logger.info("Resume task enqueued via Taskiq", thread_id=thread_id,
-                    run_id=str(active_run_id), interrupt_id=resume_req.interrupt_id)
+        await _proxy_resume_run.kiq(
+            str(active_run_id), thread_id, graph_name,
+            resume_req.interrupt_id, resume_req.value, user,
+        )
+        logger.info(
+            "Resume task enqueued via Taskiq",
+            thread_id=thread_id,
+            run_id=str(active_run_id),
+            interrupt_id=resume_req.interrupt_id,
+        )
     except Exception as e:
         async with app.state.pg_pool.connection() as conn:
             await conn.execute(
                 "DELETE FROM interrupt_decisions WHERE run_id=%s AND interrupt_id=%s",
                 (str(active_run_id), resume_req.interrupt_id),
             )
-        logger.error("Resume enqueue failed, decision rolled back",
-                     thread_id=thread_id, error=str(e))
+        logger.error(
+            "Resume enqueue failed, decision rolled back",
+            thread_id=thread_id,
+            error=str(e),
+        )
         raise HTTPException(status_code=500, detail="Failed to enqueue resume task")
 
     return JSONResponse({"status": "accepted", "thread_id": thread_id})
@@ -499,7 +506,10 @@ async def cancel_run(run_id: str, request: Request):
                         ("CANCELLED", datetime.now(timezone.utc), run_id),
                     )
                     if cur.rowcount == 0:
-                        raise HTTPException(status_code=404, detail="Run not found or already completed")
+                        raise HTTPException(
+                            status_code=404,
+                            detail="Run not found or already completed",
+                        )
                     await cur.execute("DELETE FROM thread_locks WHERE run_id=%s", (run_id,))
     except HTTPException:
         raise
@@ -524,7 +534,6 @@ async def get_run_status(run_id: str, request: Request):
                 row = await cur.fetchone()
                 if not row:
                     raise HTTPException(status_code=404, detail="Run not found")
-
                 return RunStatus(
                     run_id=str(row["run_id"]),
                     thread_id=str(row["thread_id"]),
@@ -549,5 +558,10 @@ async def global_exception_handler(request: Request, exc: Exception):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("app.main:app", host="0.0.0.0", port=8000, workers=4,
-                log_level=settings.log_level.lower())
+    uvicorn.run(
+        "app.main:app",
+        host="0.0.0.0",
+        port=8000,
+        workers=4,
+        log_level=settings.log_level.lower(),
+    )

@@ -1,49 +1,27 @@
 # vm1/gateway/requirements.txt
-# ==============================================================================
-# requirements.txt — AG-UI Gateway (FastAPI) / Worker (единый образ)
-# Production Blueprint v5.3.1. — ВМ №1 / ВМ №2
-# ==============================================================================
-# Web Framework
 fastapi==0.165.0
 uvicorn[standard]==0.54.0
 pydantic==2.14.4
 pydantic-settings==2.16.3
-
-# AG-UI Protocol (Blueprint §3.5)
 ag-ui-langgraph==0.0.47
 ag-ui-a2ui-toolkit==0.0.6
-
-# Task Queue & Worker (Blueprint §3.6)
+ag-ui-protocol==1.0.0
 taskiq==0.13.0
 taskiq-redis==1.2.4
-
-# LangGraph & Checkpoints (Blueprint §5.5)
 langgraph==1.2.24
 langgraph-checkpoint-postgres==3.2.1
-
-# Database & Redis
-psycopg[binary,pool]==3.3.9
+langchain-core==1.8.5
+psycopg[binary]==3.3.9
+psycopg_pool==3.2.6
 redis[hiredis]==8.1.0
-
-# S3 Storage & Sandbox Tools (Blueprint §5.5)
 boto3==1.44.7
 openpyxl==3.1.5
-
-# HTTP Client
 httpx[http2]==0.28.1
-
-# Observability (Langfuse SDK v5 для сервера v4.82+)
 langfuse==5.2.0
-
-# Logging & Utilities
 structlog==26.1.0
 python-dotenv==1.2.4
 tenacity==9.2.1
-
-# Performance
 uvloop==0.21.0; sys_platform != 'win32'
 orjson==3.13.0
 httptools==0.9.0
-
-# Security
 cryptography==50.0.2
