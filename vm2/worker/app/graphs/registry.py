@@ -8,9 +8,9 @@ Production Blueprint v5.3.1. — ВМ №2
 
 Интеграция с Langfuse (§3.6, §5.5):
   - CallbackHandler для авто-трейсинга узлов графа.
-  - Детерминированный trace_id из run_id.
+  - Детерминированный trace_id из run_id (uuid5).
   - session_id = thread_id, user_id из контекста пользователя.
-  - Теги для фильтрации в Langfuse UI.
+  - Теги для фильтрации в Langfuse UI (передаются через propagate_attributes).
 """
 import uuid
 from typing import Any, Dict, Optional
@@ -19,10 +19,10 @@ import structlog
 from langfuse import get_client, propagate_attributes
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph import StateGraph
+from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from psycopg_pool import AsyncConnectionPool
 
-from worker.app.integrations import langfuse_client
 from worker.app.settings import Settings, get_settings
 
 logger = structlog.get_logger()
@@ -44,6 +44,7 @@ class GraphRegistry:
     def __init__(self, settings: Optional[Settings] = None):
         self.settings = settings or get_settings()
         self._graphs: Dict[str, StateGraph] = {}
+        self._compiled_graphs: Dict[str, CompiledStateGraph] = {}
         self._pool: Optional[AsyncConnectionPool] = None
         self._checkpointer: Optional[AsyncPostgresSaver] = None
 
@@ -64,6 +65,7 @@ class GraphRegistry:
             return
         conninfo = _normalize_pg_url(self.settings.postgres_runtime_url)
         logger.info("Initializing PostgresSaver", url=conninfo.split("@")[-1])
+
         # Служебный пул чекпоинтера: row_factory НЕ dict_row —
         # AsyncPostgresSaver читает строки по индексам.
         self._pool = AsyncConnectionPool(
@@ -83,7 +85,19 @@ class GraphRegistry:
             await self._pool.close()
             self._pool = None
             self._checkpointer = None
+            self._compiled_graphs.clear()
             logger.info("PostgresSaver closed")
+
+    def _get_compiled(self, graph_name: str) -> CompiledStateGraph:
+        """Кэширует compiled граф для повторного использования."""
+        if graph_name not in self._compiled_graphs:
+            graph = self.get(graph_name)
+            if graph is None:
+                raise ValueError(f"Graph '{graph_name}' not found in registry")
+            if self._checkpointer is None:
+                raise RuntimeError("Checkpointer not initialized")
+            self._compiled_graphs[graph_name] = graph.compile(checkpointer=self._checkpointer)
+        return self._compiled_graphs[graph_name]
 
     async def run(
         self,
@@ -95,7 +109,6 @@ class GraphRegistry:
     ) -> Dict[str, Any]:
         """
         Запуск графа с чекпоинтами и трейсингом в Langfuse.
-
         Blueprint §5.5: "trace_id прокидывается в задачи."
         Blueprint §3.7.2: "Воркер исполняет ран в пользовательском контексте."
 
@@ -116,12 +129,9 @@ class GraphRegistry:
         log = logger.bind(run_id=run_id, thread_id=thread_id, graph=graph_name)
         log.info("Starting graph execution")
 
-        compiled = graph.compile(checkpointer=self._checkpointer)
-
         # --- Langfuse трейсинг (§5.5) ---
-        # Инициализация SDK и создание CallbackHandler
-        handler = langfuse_client.get_callback_handler()
-        trace_id = langfuse_client.create_trace_id(seed=run_id)
+        # Детерминированный trace_id из run_id для стабильности трейсов.
+        trace_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, run_id))
         client = get_client()
 
         # Оборачиваем вызов графа в контекст трейса с детерминированным trace_id.
@@ -133,19 +143,18 @@ class GraphRegistry:
         ) as span:
             span.update(input=initial_state)
 
-            # Устанавливаем атрибуты трейса: session_id, user_id
+            # Устанавливаем атрибуты трейса: session_id, user_id, tags.
+            # FIX: tags переданы здесь, чтобы попасть на корневой спан.
             with propagate_attributes(
                 session_id=thread_id,
                 user_id=user_id,
+                tags=[graph_name, "factory-run"],
             ):
                 config = {
                     "configurable": {"thread_id": thread_id},
-                    "callbacks": [handler],
-                    "metadata": {
-                        "langfuse_tags": [graph_name, "factory-run"],
-                    },
                 }
                 try:
+                    compiled = self._get_compiled(graph_name)
                     final_state = await compiled.ainvoke(initial_state, config)
                     log.info(
                         "Graph execution finished",
@@ -167,7 +176,6 @@ class GraphRegistry:
     ) -> Dict[str, Any]:
         """
         Возобновление графа после HITL-паузы.
-
         Blueprint §5.5: "trace_id прокидывается в задачи."
         Blueprint §3.1: "TTL на ключ Stream на горизонт HITL-паузы (30 дней)."
 
@@ -184,15 +192,20 @@ class GraphRegistry:
         if self._checkpointer is None:
             await self.init_checkpointer()
 
-        run_id = run_id or str(uuid.uuid4())
+        # FIX: явная проверка и лог, если run_id не передан (диагностика разрыва трейса)
+        if not run_id:
+            logger.warning(
+                "resume() called without run_id — trace continuity may be broken",
+                graph_name=graph_name,
+                thread_id=thread_id,
+            )
+            run_id = str(uuid.uuid4())
+
         log = logger.bind(run_id=run_id, thread_id=thread_id, graph=graph_name)
         log.info("Resuming graph after HITL")
 
-        compiled = graph.compile(checkpointer=self._checkpointer)
-
         # --- Langfuse трейсинг (§5.5) ---
-        handler = langfuse_client.get_callback_handler()
-        trace_id = langfuse_client.create_trace_id(seed=run_id)
+        trace_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, run_id))
         client = get_client()
 
         with client.start_as_current_observation(
@@ -205,15 +218,13 @@ class GraphRegistry:
             with propagate_attributes(
                 session_id=thread_id,
                 user_id=user_id,
+                tags=[graph_name, "factory-resume"],
             ):
                 config = {
                     "configurable": {"thread_id": thread_id},
-                    "callbacks": [handler],
-                    "metadata": {
-                        "langfuse_tags": [graph_name, "factory-resume"],
-                    },
                 }
                 try:
+                    compiled = self._get_compiled(graph_name)
                     final_state = await compiled.ainvoke(
                         Command(resume=human_response), config
                     )
@@ -231,7 +242,8 @@ class GraphRegistry:
             raise ValueError(f"Graph '{graph_name}' not found in registry")
         if self._checkpointer is None:
             await self.init_checkpointer()
-        compiled = graph.compile(checkpointer=self._checkpointer)
+
+        compiled = self._get_compiled(graph_name)
         snapshot = await compiled.aget_state({"configurable": {"thread_id": thread_id}})
         return dict(snapshot.values) if snapshot and snapshot.values else {}
 

@@ -10,11 +10,13 @@ Production Blueprint v5.3.1. — ВМ №2
   - Импорт модулей с задачами для их регистрации в брокере.
 
 Интеграция с Langfuse (§5.5):
-  - Langfuse SDK v5.2.0 инициализируется лениво при первом обращении.
-  - При старте воркера выполняется явная инициализация для быстрого
-    обнаружения ошибок конфигурации (ключи, сертификаты, хост).
-  - При завершении выполняется flush + shutdown для гарантии доставки
-    трейсов перед остановкой процесса.
+  Langfuse Python SDK v5.2.0 (OTel-native). Клиент ленивый:
+  обёртка LangfuseClient создаёт httpx-клиент с mTLS и инстанс Langfuse
+  при первом обращении. При старте воркера выполняется принудительная
+  инициализация для fail-fast-проверки конфигурации (ключи, сертификаты,
+  base_url) до приёма первой задачи из очереди TaskIQ.
+  При завершении выполняется flush + shutdown для гарантии доставки
+  трейсов перед остановкой процесса.
 """
 
 import structlog
@@ -24,10 +26,8 @@ from worker.app.broker import broker
 from worker.app.integrations import corp_pg_client, gpu_client, langfuse_client, s3_client
 from worker.app.settings import get_settings
 
-# Импортируем задачи и реестр графов, чтобы они зарегистрировались в брокере.
-# document_processing.py при импорте вызывает graph_registry.register(...).
 from worker.app import tasks  # noqa: F401
-from worker.app.graphs import document_processing  # noqa: F401  (side-effect: регистрация графа)
+from worker.app.graphs import document_processing  # noqa: F401 (side-effect: регистрация графа)
 from worker.app.graphs.registry import graph_registry
 
 logger = structlog.get_logger()
@@ -58,13 +58,18 @@ async def startup(state: TaskiqState) -> None:
         log.error("Failed to initialize checkpointer", error=str(e), exc_info=True)
         raise
 
-    # 2. Явная инициализация Langfuse SDK v5.2.0.
+    # 2. Явная инициализация Langfuse SDK v5.2.0 (OTel-native).
     # Blueprint §5.5: "SDK langfuse==5.2.0 в воркере."
-    # Инициализация при старте позволяет быстро обнаружить ошибки
-    # конфигурации (ключи, сертификаты, хост) до первого рана.
+    # Вызов _get_client() — контракт точки входа (единый стиль с gpu_client/s3_client).
+    # Создаёт httpx mTLS-клиент и инстанс Langfuse, что позволяет fail-fast
+    # обнаружить ошибки конфигурации (ключи, сертификаты, base_url)
+    # до приёма первой задачи из очереди TaskIQ.
     try:
-        langfuse_client.get_callback_handler()
-        log.info("Langfuse SDK initialized", host=settings.langfuse_host)
+        langfuse_client._get_client()
+        # settings.langfuse_base_url появится после синхронизации Settings;
+        # до тех пор fallback на существующее поле langfuse_host.
+        langfuse_url = getattr(settings, "langfuse_base_url", None) or settings.langfuse_host
+        log.info("Langfuse SDK v5 initialized", base_url=langfuse_url)
     except Exception as e:
         log.error("Failed to initialize Langfuse", error=str(e), exc_info=True)
         raise
@@ -96,7 +101,7 @@ async def shutdown(state: TaskiqState) -> None:
         # Метод close() внутри выполняет:
         #   - flush() — отправка всех буферизованных трейсов
         #   - shutdown() — закрытие внутренних очередей
-        #   - закрытие mTLS HTTP клиента
+        #   - закрытие mTLS HTTP-клиента
         # Blueprint §5.7: "OTel-инжест синхронных и фоновых ранов виден."
         await langfuse_client.close()
 

@@ -271,7 +271,8 @@ async def generate_output(state: DocumentState) -> DocumentState:
         )
 
         result = await sandbox.execute_tool(
-            image="factory/toolset-excel:1.0.0",
+            # FIX C6: образ берём из settings, а не хардкодим
+            image=settings.toolset_image_excel,
             cmd=["python", "/app/tools/generate_sap_template.py"],
             input_files={
                 "positions.json": _to_bytes(final_positions),
@@ -281,6 +282,8 @@ async def generate_output(state: DocumentState) -> DocumentState:
                     "document_type": state["document_type"],
                 }),
             },
+            # FIX C5: передаём run_id, иначе песочница работает с каталогом "unknown"
+            env={"RUN_ID": run_id, "TOOL_NAME": "generate_sap_template"},
         )
 
         if not result.success:
@@ -291,7 +294,6 @@ async def generate_output(state: DocumentState) -> DocumentState:
 
         output_bytes = result.artifacts.get("output.xlsx", b"")
         if not output_bytes:
-            # D3: пустой артефакт — терминальная ошибка, не повод идти на подпись.
             return {
                 "status": "failed",
                 "messages": [{"role": "error", "content": "Sandbox returned empty output.xlsx"}],
@@ -307,7 +309,6 @@ async def generate_output(state: DocumentState) -> DocumentState:
             thread_id, run_id, node_name,
             output={"artifact_key": output_key, "size": len(output_bytes)},
         )
-
         return {
             "status": "output_generated",
             "output_artifact_key": output_key,

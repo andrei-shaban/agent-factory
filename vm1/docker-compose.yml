@@ -1,42 +1,42 @@
 # vm1/docker-compose.yml
 # ==============================================================================
-# docker-compose.yml — ВМ №1: Периметр, шлюзы, observability, зеркала
+# docker-compose.yml тАФ ╨Т╨Ь тДЦ1: ╨Я╨╡╤А╨╕╨╝╨╡╤В╤А, ╤И╨╗╤О╨╖╤Л, observability, ╨╖╨╡╤А╨║╨░╨╗╨░
 # Production Blueprint v5.3.1.
 # ==============================================================================
 #
-# Состав:
+# ╨б╨╛╤Б╤В╨░╨▓:
 #   - nginx (ingress / SSE-proxy)
-#   - oauth2-proxy + Keycloak (OIDC / LDAP-федерация)
-#   - PostgreSQL — Auth & Observability (только базы Keycloak и Langfuse)
-#   - Redis — Langfuse (noeviction, ACL langfuse_svc)
+#   - oauth2-proxy + Keycloak (OIDC / LDAP-╤Д╨╡╨┤╨╡╤А╨░╤Ж╨╕╤П)
+#   - PostgreSQL тАФ Auth & Observability (╤В╨╛╨╗╤М╨║╨╛ ╨▒╨░╨╖╤Л Keycloak ╨╕ Langfuse)
+#   - Redis тАФ Langfuse (noeviction, ACL langfuse_svc)
 #   - Langfuse web + worker (v4) + ClickHouse (26.8 LTS)
-#   - PyPI mirror (доступ только с ВМ №2)
+#   - PyPI mirror (╨┤╨╛╤Б╤В╤Г╨┐ ╤В╨╛╨╗╤М╨║╨╛ ╤Б ╨Т╨Ь тДЦ2)
 #   - AG-UI Gateway (FastAPI)
 #
 # ------------------------------------------------------------------------------
-# СЕРТИФИКАТЫ — централизованное хранилище D:\agent-factory\certs\
+# ╨б╨Х╨а╨в╨Ш╨д╨Ш╨Ъ╨Р╨в╨л тАФ ╤Ж╨╡╨╜╤В╤А╨░╨╗╨╕╨╖╨╛╨▓╨░╨╜╨╜╨╛╨╡ ╤Е╤А╨░╨╜╨╕╨╗╨╕╤Й╨╡ D:\agent-factory\certs\
 # ------------------------------------------------------------------------------
-#   ../certs/ca/corp-ca.crt              — корпоративный Root CA (публичный)
-#   ../certs/vm1/nginx/server.crt|.key   — TLS nginx (SAN на оба домена)
+#   ../certs/ca/corp-ca.crt              тАФ ╨║╨╛╤А╨┐╨╛╤А╨░╤В╨╕╨▓╨╜╤Л╨╣ Root CA (╨┐╤Г╨▒╨╗╨╕╤З╨╜╤Л╨╣)
+#   ../certs/vm1/nginx/server.crt|.key   тАФ TLS nginx (SAN ╨╜╨░ ╨╛╨▒╨░ ╨┤╨╛╨╝╨╡╨╜╨░)
 #
 # ------------------------------------------------------------------------------
-# ИНИЦИАЛИЗАЦИЯ БД — ВАЖНО
+# ╨Ш╨Э╨Ш╨ж╨Ш╨Р╨Ы╨Ш╨Ч╨Р╨ж╨Ш╨п ╨С╨Ф тАФ ╨Т╨Р╨Ц╨Э╨Ю
 # ------------------------------------------------------------------------------
-# Расширение .sh в целевом пути ОБЯЗАТЕЛЬНО: официальный entrypoint postgres
-# исполняет *.sh как bash-скрипт с доступом к переменным окружения
-# (KEYCLOAK_DB_*, LANGFUSE_DB_*). Файл *.sql исполняется как SQL и упадёт.
-# Скрипты выполняются ТОЛЬКО при пустом PGDATA. Для переинициализации:
+# ╨а╨░╤Б╤И╨╕╤А╨╡╨╜╨╕╨╡ .sh ╨▓ ╤Ж╨╡╨╗╨╡╨▓╨╛╨╝ ╨┐╤Г╤В╨╕ ╨Ю╨С╨п╨Ч╨Р╨в╨Х╨Ы╨м╨Э╨Ю: ╨╛╤Д╨╕╤Ж╨╕╨░╨╗╤М╨╜╤Л╨╣ entrypoint postgres
+# ╨╕╤Б╨┐╨╛╨╗╨╜╤П╨╡╤В *.sh ╨║╨░╨║ bash-╤Б╨║╤А╨╕╨┐╤В ╤Б ╨┤╨╛╤Б╤В╤Г╨┐╨╛╨╝ ╨║ ╨┐╨╡╤А╨╡╨╝╨╡╨╜╨╜╤Л╨╝ ╨╛╨║╤А╤Г╨╢╨╡╨╜╨╕╤П
+# (KEYCLOAK_DB_*, LANGFUSE_DB_*). ╨д╨░╨╣╨╗ *.sql ╨╕╤Б╨┐╨╛╨╗╨╜╤П╨╡╤В╤Б╤П ╨║╨░╨║ SQL ╨╕ ╤Г╨┐╨░╨┤╤С╤В.
+# ╨б╨║╤А╨╕╨┐╤В╤Л ╨▓╤Л╨┐╨╛╨╗╨╜╤П╤О╤В╤Б╤П ╨в╨Ю╨Ы╨м╨Ъ╨Ю ╨┐╤А╨╕ ╨┐╤Г╤Б╤В╨╛╨╝ PGDATA. ╨Ф╨╗╤П ╨┐╨╡╤А╨╡╨╕╨╜╨╕╤Ж╨╕╨░╨╗╨╕╨╖╨░╤Ж╨╕╨╕:
 #   docker compose down
 #   docker volume rm factory-vm1_postgres-auth-data
 #   docker compose up -d
 #
 # ------------------------------------------------------------------------------
-# ПОДГОТОВКА ПЕРЕД ПЕРВЫМ СТАРТОМ
+# ╨Я╨Ю╨Ф╨У╨Ю╨в╨Ю╨Т╨Ъ╨Р ╨Я╨Х╨а╨Х╨Ф ╨Я╨Х╨а╨Т╨л╨Ь ╨б╨в╨Р╨а╨в╨Ю╨Ь
 # ------------------------------------------------------------------------------
 #   1. cp .env.example .env && python init_project.py
-#   2. Проверить ../certs/ (наличие и валидность сертификатов)
-#   3. Положить статику SPA в spa/dist/
-#   4. Задать VM1_HOST_IP и VM2_HOST_IP в .env
+#   2. ╨Я╤А╨╛╨▓╨╡╤А╨╕╤В╤М ../certs/ (╨╜╨░╨╗╨╕╤З╨╕╨╡ ╨╕ ╨▓╨░╨╗╨╕╨┤╨╜╨╛╤Б╤В╤М ╤Б╨╡╤А╤В╨╕╤Д╨╕╨║╨░╤В╨╛╨▓)
+#   3. ╨Я╨╛╨╗╨╛╨╢╨╕╤В╤М ╤Б╤В╨░╤В╨╕╨║╤Г SPA ╨▓ spa/dist/
+#   4. ╨Ч╨░╨┤╨░╤В╤М VM1_HOST_IP ╨╕ VM2_HOST_IP ╨▓ .env
 # ==============================================================================
 
 name: factory-vm1
@@ -54,10 +54,10 @@ services:
       - "80:80"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      # TLS из централизованного хранилища (SAN: factory. + langfuse.)
+      # TLS ╨╕╨╖ ╤Ж╨╡╨╜╤В╤А╨░╨╗╨╕╨╖╨╛╨▓╨░╨╜╨╜╨╛╨│╨╛ ╤Е╤А╨░╨╜╨╕╨╗╨╕╤Й╨░ (SAN: factory. + langfuse.)
       - ../certs/vm1/nginx/server.crt:/etc/nginx/certs/server.crt:ro
       - ../certs/vm1/nginx/server.key:/etc/nginx/certs/server.key:ro
-      # Серверный сертификат OTel-ingest и CA для проверки клиентского сертификата VM2
+      # ╨б╨╡╤А╨▓╨╡╤А╨╜╤Л╨╣ ╤Б╨╡╤А╤В╨╕╤Д╨╕╨║╨░╤В OTel-ingest ╨╕ CA ╨┤╨╗╤П ╨┐╤А╨╛╨▓╨╡╤А╨║╨╕ ╨║╨╗╨╕╨╡╨╜╤В╤Б╨║╨╛╨│╨╛ ╤Б╨╡╤А╤В╨╕╤Д╨╕╨║╨░╤В╨░ VM2
       - ../certs/vm1/nginx/langfuse-ingest.crt:/etc/nginx/certs/langfuse-ingest.crt:ro
       - ../certs/vm1/nginx/langfuse-ingest.key:/etc/nginx/certs/langfuse-ingest.key:ro
       - ../certs/ca/corp-ca.crt:/etc/nginx/certs/ca.crt:ro
@@ -95,8 +95,8 @@ services:
   # ============================================================================
   # AUTH-PROXY (oauth2-proxy + Keycloak OIDC)
   #
-  # Секреты передаются через environment (нативная поддержка OAUTH2_PROXY_*),
-  # а НЕ через ${...} в cfg — oauth2-proxy не раскрывает переменные в конфиге.
+  # ╨б╨╡╨║╤А╨╡╤В╤Л ╨┐╨╡╤А╨╡╨┤╨░╤О╤В╤Б╤П ╤З╨╡╤А╨╡╨╖ environment (╨╜╨░╤В╨╕╨▓╨╜╨░╤П ╨┐╨╛╨┤╨┤╨╡╤А╨╢╨║╨░ OAUTH2_PROXY_*),
+  # ╨░ ╨Э╨Х ╤З╨╡╤А╨╡╨╖ ${...} ╨▓ cfg тАФ oauth2-proxy ╨╜╨╡ ╤А╨░╤Б╨║╤А╤Л╨▓╨░╨╡╤В ╨┐╨╡╤А╨╡╨╝╨╡╨╜╨╜╤Л╨╡ ╨▓ ╨║╨╛╨╜╤Д╨╕╨│╨╡.
   # ============================================================================
   oauth2-proxy:
     image: quay.io/oauth2-proxy/oauth2-proxy:v7.6.0
@@ -114,15 +114,15 @@ services:
       TZ: ${TZ:-Asia/Yekaterinburg}
     volumes:
       - ./oauth2-proxy/oauth2-proxy.cfg:/etc/oauth2-proxy/oauth2-proxy.cfg:ro
-      # Корпоративный Root CA из централизованного хранилища
+      # ╨Ъ╨╛╤А╨┐╨╛╤А╨░╤В╨╕╨▓╨╜╤Л╨╣ Root CA ╨╕╨╖ ╤Ж╨╡╨╜╤В╤А╨░╨╗╨╕╨╖╨╛╨▓╨░╨╜╨╜╨╛╨│╨╛ ╤Е╤А╨░╨╜╨╕╨╗╨╕╤Й╨░
       - ../certs/ca/corp-ca.crt:/etc/ssl/certs/corp-ca.crt:ro
     depends_on:
       keycloak:
         condition: service_healthy
     networks:
       - frontend
-    # Образ distroless — healthcheck изнутри недоступен.
-    # Проверка: docker exec vm1-nginx wget -qO- http://oauth2-proxy:4180/ping
+    # ╨Ю╨▒╤А╨░╨╖ distroless тАФ healthcheck ╨╕╨╖╨╜╤Г╤В╤А╨╕ ╨╜╨╡╨┤╨╛╤Б╤В╤Г╨┐╨╡╨╜.
+    # ╨Я╤А╨╛╨▓╨╡╤А╨║╨░: docker exec vm1-nginx wget -qO- http://oauth2-proxy:4180/ping
     logging:
       driver: json-file
       options:
@@ -132,8 +132,8 @@ services:
   # ============================================================================
   # IdP / LDAP-FEDERATION (Keycloak)
   #
-  # Path-based: KC_HTTP_RELATIVE_PATH=/auth, публично через nginx /auth/
-  # Realm импортируется из rendered/ при первом запуске (--import-realm).
+  # Path-based: KC_HTTP_RELATIVE_PATH=/auth, ╨┐╤Г╨▒╨╗╨╕╤З╨╜╨╛ ╤З╨╡╤А╨╡╨╖ nginx /auth/
+  # Realm ╨╕╨╝╨┐╨╛╤А╤В╨╕╤А╤Г╨╡╤В╤Б╤П ╨╕╨╖ rendered/ ╨┐╤А╨╕ ╨┐╨╡╤А╨▓╨╛╨╝ ╨╖╨░╨┐╤Г╤Б╨║╨╡ (--import-realm).
   # ============================================================================
   keycloak:
     image: quay.io/keycloak/keycloak:26.0
@@ -153,12 +153,12 @@ services:
       KC_HEALTH_ENABLED: "true"
       KC_HTTP_RELATIVE_PATH: /auth
       KC_HOSTNAME: ${KEYCLOAK_HOSTNAME}
-      # F1: Keycloak 26 требует KC_BOOTSTRAP_ADMIN_* вместо KEYCLOAK_ADMIN*
+      # F1: Keycloak 26 ╤В╤А╨╡╨▒╤Г╨╡╤В KC_BOOTSTRAP_ADMIN_* ╨▓╨╝╨╡╤Б╤В╨╛ KEYCLOAK_ADMIN*
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:-admin}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD}
       TZ: ${TZ:-Asia/Yekaterinburg}
     volumes:
-      # Отрендеренный realm (подстановка секрета клиента — init_project.py)
+      # ╨Ю╤В╤А╨╡╨╜╨┤╨╡╤А╨╡╨╜╨╜╤Л╨╣ realm (╨┐╨╛╨┤╤Б╤В╨░╨╜╨╛╨▓╨║╨░ ╤Б╨╡╨║╤А╨╡╤В╨░ ╨║╨╗╨╕╨╡╨╜╤В╨░ тАФ init_project.py)
       - ./rendered/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
     depends_on:
       postgres-auth:
@@ -167,7 +167,7 @@ services:
       - frontend
       - internal
     healthcheck:
-      # Проверяем доступность HTTP listener; /health/ready на management-порту здесь отвечает 404.
+      # ╨Я╤А╨╛╨▓╨╡╤А╤П╨╡╨╝ ╨┤╨╛╤Б╤В╤Г╨┐╨╜╨╛╤Б╤В╤М HTTP listener; /health/ready ╨╜╨░ management-╨┐╨╛╤А╤В╤Г ╨╖╨┤╨╡╤Б╤М ╨╛╤В╨▓╨╡╤З╨░╨╡╤В 404.
       test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080"]
       interval: 30s
       timeout: 10s
@@ -180,11 +180,11 @@ services:
         max-file: "4"
 
   # ============================================================================
-  # POSTGRESQL — AUTH & OBSERVABILITY (Keycloak + Langfuse DB)
+  # POSTGRESQL тАФ AUTH & OBSERVABILITY (Keycloak + Langfuse DB)
   #
-  # Доступен ТОЛЬКО контейнерам внутри ВМ №1 (порт 5432 на хост не публикуется).
-  # БД "factory" здесь НЕ создаётся — реестр ранов живёт на ВМ №2 (Blueprint §3.1).
-  # Debian-база (bookworm) вместо alpine: поддержка локали C.UTF-8.
+  # ╨Ф╨╛╤Б╤В╤Г╨┐╨╡╨╜ ╨в╨Ю╨Ы╨м╨Ъ╨Ю ╨║╨╛╨╜╤В╨╡╨╣╨╜╨╡╤А╨░╨╝ ╨▓╨╜╤Г╤В╤А╨╕ ╨Т╨Ь тДЦ1 (╨┐╨╛╤А╤В 5432 ╨╜╨░ ╤Е╨╛╤Б╤В ╨╜╨╡ ╨┐╤Г╨▒╨╗╨╕╨║╤Г╨╡╤В╤Б╤П).
+  # ╨С╨Ф "factory" ╨╖╨┤╨╡╤Б╤М ╨Э╨Х ╤Б╨╛╨╖╨┤╨░╤С╤В╤Б╤П тАФ ╤А╨╡╨╡╤Б╤В╤А ╤А╨░╨╜╨╛╨▓ ╨╢╨╕╨▓╤С╤В ╨╜╨░ ╨Т╨Ь тДЦ2 (Blueprint ┬з3.1).
+  # Debian-╨▒╨░╨╖╨░ (bookworm) ╨▓╨╝╨╡╤Б╤В╨╛ alpine: ╨┐╨╛╨┤╨┤╨╡╤А╨╢╨║╨░ ╨╗╨╛╨║╨░╨╗╨╕ C.UTF-8.
   # ============================================================================
   postgres-auth:
     image: postgres:17-bookworm
@@ -194,7 +194,7 @@ services:
       POSTGRES_USER: ${POSTGRES_AUTH_USER}
       POSTGRES_PASSWORD: ${POSTGRES_AUTH_PASSWORD}
       POSTGRES_DB: postgres
-      # Креды для init-скрипта (исполняется с доступом к этим переменным)
+      # ╨Ъ╤А╨╡╨┤╤Л ╨┤╨╗╤П init-╤Б╨║╤А╨╕╨┐╤В╨░ (╨╕╤Б╨┐╨╛╨╗╨╜╤П╨╡╤В╤Б╤П ╤Б ╨┤╨╛╤Б╤В╤Г╨┐╨╛╨╝ ╨║ ╤Н╤В╨╕╨╝ ╨┐╨╡╤А╨╡╨╝╨╡╨╜╨╜╤Л╨╝)
       KEYCLOAK_DB_USER: ${KEYCLOAK_DB_USER}
       KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
       LANGFUSE_DB_USER: ${LANGFUSE_DB_USER}
@@ -205,7 +205,7 @@ services:
       POSTGRES_INITDB_ARGS: --locale=C.UTF-8
     volumes:
       - postgres-auth-data:/var/lib/postgresql/data
-      # Bash-скрипт: целевое расширение .sh обязательно для исполнения как bash
+      # Bash-╤Б╨║╤А╨╕╨┐╤В: ╤Ж╨╡╨╗╨╡╨▓╨╛╨╡ ╤А╨░╤Б╤И╨╕╤А╨╡╨╜╨╕╨╡ .sh ╨╛╨▒╤П╨╖╨░╤В╨╡╨╗╤М╨╜╨╛ ╨┤╨╗╤П ╨╕╤Б╨┐╨╛╨╗╨╜╨╡╨╜╨╕╤П ╨║╨░╨║ bash
       - ./init-db/01-create-databases.sql.sh:/docker-entrypoint-initdb.d/01-create-databases.sql.sh:ro
     networks:
       - internal
@@ -222,10 +222,10 @@ services:
         max-file: "4"
 
   # ============================================================================
-  # REDIS — LANGFUSE (инжест, BullMQ)
+  # REDIS тАФ LANGFUSE (╨╕╨╜╨╢╨╡╤Б╤В, BullMQ)
   #
-  # noeviction — требование BullMQ.
-  # ACL langfuse_svc: паттерн ~* (BullMQ использует bull:*, LOCK:* и др. префиксы).
+  # noeviction тАФ ╤В╤А╨╡╨▒╨╛╨▓╨░╨╜╨╕╨╡ BullMQ.
+  # ACL langfuse_svc: ╨┐╨░╤В╤В╨╡╤А╨╜ ~* (BullMQ ╨╕╤Б╨┐╨╛╨╗╤М╨╖╤Г╨╡╤В bull:*, LOCK:* ╨╕ ╨┤╤А. ╨┐╤А╨╡╤Д╨╕╨║╤Б╤Л).
   # ============================================================================
   redis-langfuse:
     image: redis:8-alpine
@@ -267,10 +267,10 @@ services:
         max-file: "4"
 
   # ============================================================================
-  # LANGFUSE WEB (observability UI/API) — v4.82+
+  # LANGFUSE WEB (observability UI/API) тАФ v4.82+
   #
-  # UI: через nginx (langfuse.corp.example.com, отдельный vhost).
-  # Инжест: порт 3000 на VM1_HOST_IP для воркера ВМ №2 (ограничить на МЭ).
+  # UI: ╤З╨╡╤А╨╡╨╖ nginx (langfuse.corp.example.com, ╨╛╤В╨┤╨╡╨╗╤М╨╜╤Л╨╣ vhost).
+  # ╨Ш╨╜╨╢╨╡╤Б╤В: ╨┐╨╛╤А╤В 3000 ╨╜╨░ VM1_HOST_IP ╨┤╨╗╤П ╨▓╨╛╤А╨║╨╡╤А╨░ ╨Т╨Ь тДЦ2 (╨╛╨│╤А╨░╨╜╨╕╤З╨╕╤В╤М ╨╜╨░ ╨Ь╨н).
   # ============================================================================
   langfuse-web:
     image: langfuse/langfuse:4
@@ -299,9 +299,9 @@ services:
       LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
       TELEMETRY_ENABLED: "false"
       LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: "false"
-      # F2: OIDC-федерация через Keycloak (без локальных паролей Langfuse).
-      # Issuer — внутренний URL Keycloak: discovery идёт по Docker-сети,
-      # минуя nginx; браузерные redirect'ы берутся из discovery-документа.
+      # F2: OIDC-╤Д╨╡╨┤╨╡╤А╨░╤Ж╨╕╤П ╤З╨╡╤А╨╡╨╖ Keycloak (╨▒╨╡╨╖ ╨╗╨╛╨║╨░╨╗╤М╨╜╤Л╤Е ╨┐╨░╤А╨╛╨╗╨╡╨╣ Langfuse).
+      # Issuer тАФ ╨▓╨╜╤Г╤В╤А╨╡╨╜╨╜╨╕╨╣ URL Keycloak: discovery ╨╕╨┤╤С╤В ╨┐╨╛ Docker-╤Б╨╡╤В╨╕,
+      # ╨╝╨╕╨╜╤Г╤П nginx; ╨▒╤А╨░╤Г╨╖╨╡╤А╨╜╤Л╨╡ redirect'╤Л ╨▒╨╡╤А╤Г╤В╤Б╤П ╨╕╨╖ discovery-╨┤╨╛╨║╤Г╨╝╨╡╨╜╤В╨░.
       AUTH_CUSTOM_CLIENT_ID: ${AUTH_CUSTOM_CLIENT_ID:-langfuse-ui}
       AUTH_CUSTOM_CLIENT_SECRET: ${AUTH_CUSTOM_CLIENT_SECRET}
       AUTH_CUSTOM_ISSUER: http://keycloak:8080/auth/realms/factory
@@ -310,8 +310,8 @@ services:
       AUTH_CUSTOM_ALLOW_ACCOUNT_LINKING: "true"
       AUTH_DISABLE_USERNAME_PASSWORD: "true"
       TZ: ${TZ:-Asia/Yekaterinburg}
-      # Вендорный механизм фильтрации полей token-response (langfuse/langfuse#15758):
-      # Keycloak шлёт refresh_expires_in и not-before-policy, которых нет в Prisma-схеме Account.
+      # ╨Т╨╡╨╜╨┤╨╛╤А╨╜╤Л╨╣ ╨╝╨╡╤Е╨░╨╜╨╕╨╖╨╝ ╤Д╨╕╨╗╤М╤В╤А╨░╤Ж╨╕╨╕ ╨┐╨╛╨╗╨╡╨╣ token-response (langfuse/langfuse#15758):
+      # Keycloak ╤И╨╗╤С╤В refresh_expires_in ╨╕ not-before-policy, ╨║╨╛╤В╨╛╤А╤Л╤Е ╨╜╨╡╤В ╨▓ Prisma-╤Б╤Е╨╡╨╝╨╡ Account.
       AUTH_IGNORE_ACCOUNT_FIELDS: "refresh_expires_in,not-before-policy"
     ports:
       - "${VM1_HOST_IP}:3000:3000"
@@ -341,7 +341,7 @@ services:
         max-file: "4"
 
   # ============================================================================
-  # LANGFUSE WORKER (инжест трейсов) — v4.82+
+  # LANGFUSE WORKER (╨╕╨╜╨╢╨╡╤Б╤В ╤В╤А╨╡╨╣╤Б╨╛╨▓) тАФ v4.82+
   # ============================================================================
   langfuse-worker:
     image: langfuse/langfuse-worker:4
@@ -386,7 +386,7 @@ services:
         max-file: "4"
 
   # ============================================================================
-  # CLICKHOUSE (трейсы и observations Langfuse) — 26.8 LTS
+  # CLICKHOUSE (╤В╤А╨╡╨╣╤Б╤Л ╨╕ observations Langfuse) тАФ 26.8 LTS
   # ============================================================================
   clickhouse:
     image: clickhouse/clickhouse-server:26.8-alpine
@@ -420,10 +420,22 @@ services:
         max-file: "4"
 
   # ============================================================================
-  # PYPI MIRROR (зеркало wheels для песочниц ВМ №2)
+  # PYPI MIRROR (╨╖╨╡╤А╨║╨░╨╗╨╛ wheels ╨┤╨╗╤П ╨┐╨╡╤Б╨╛╤З╨╜╨╕╤Ж ╨Т╨Ь тДЦ2)
   #
-  # Порт 8080 на VM1_HOST_IP — доступ только с ВМ №2 (ограничить на МЭ).
+  # ╨Я╨╛╤А╤В 8080 ╨╜╨░ VM1_HOST_IP тАФ ╨┤╨╛╤Б╤В╤Г╨┐ ╤В╨╛╨╗╤М╨║╨╛ ╤Б ╨Т╨Ь тДЦ2 (╨╛╨│╤А╨░╨╜╨╕╤З╨╕╤В╤М ╨╜╨░ ╨Ь╨н).
   # ============================================================================
+  # Debian package cache for Gateway image builds.
+  apt-cacher-ng:
+    image: sameersbn/apt-cacher-ng:3.7.4-20220421
+    container_name: vm1-apt-cacher-ng
+    restart: unless-stopped
+    # Private package cache; no host port is published.
+    volumes:
+      - apt-cache-data:/var/cache/apt-cacher-ng
+    networks:
+      - internal
+      - cross-vm
+
   pypiserver:
     image: pypiserver/pypiserver:v2.4.3
     container_name: vm1-pypiserver
@@ -457,9 +469,9 @@ services:
   # ============================================================================
   # AG-UI GATEWAY (FastAPI)
   #
-  # Только сеть frontend: доступ к redis-langfuse / clickhouse / postgres-auth
-  # (internal) ему НЕ нужен — изоляция по Blueprint §3.1.
-  # Корпоративный Root CA монтируется через bind mount (не вшит в образ).
+  # ╨в╨╛╨╗╤М╨║╨╛ ╤Б╨╡╤В╤М frontend: ╨┤╨╛╤Б╤В╤Г╨┐ ╨║ redis-langfuse / clickhouse / postgres-auth
+  # (internal) ╨╡╨╝╤Г ╨Э╨Х ╨╜╤Г╨╢╨╡╨╜ тАФ ╨╕╨╖╨╛╨╗╤П╤Ж╨╕╤П ╨┐╨╛ Blueprint ┬з3.1.
+  # ╨Ъ╨╛╤А╨┐╨╛╤А╨░╤В╨╕╨▓╨╜╤Л╨╣ Root CA ╨╝╨╛╨╜╤В╨╕╤А╤Г╨╡╤В╤Б╤П ╤З╨╡╤А╨╡╨╖ bind mount (╨╜╨╡ ╨▓╤И╨╕╤В ╨▓ ╨╛╨▒╤А╨░╨╖).
   # ============================================================================
   gateway:
     image: factory/gateway:1.0.0
@@ -471,10 +483,10 @@ services:
     environment:
       ENVIRONMENT: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      # Межсерверные маршруты к ВМ №2 (Blueprint §4)
+      # ╨Ь╨╡╨╢╤Б╨╡╤А╨▓╨╡╤А╨╜╤Л╨╡ ╨╝╨░╤А╤И╤А╤Г╤В╤Л ╨║ ╨Т╨Ь тДЦ2 (Blueprint ┬з4)
       REDIS_FACTORY_URL: rediss://agui_svc:${REDIS_FACTORY_ACL_PASSWORD_URLENCODED}@redis-factory:6379/0?ssl_ca_certs=/run/certs/ca.crt
       REDIS_FACTORY_TLS: "true"
-      # Проверяем CA и hostname vm2-postgres из SAN сертификата VM2.
+      # ╨Я╤А╨╛╨▓╨╡╤А╤П╨╡╨╝ CA ╨╕ hostname vm2-postgres ╨╕╨╖ SAN ╤Б╨╡╤А╤В╨╕╤Д╨╕╨║╨░╤В╨░ VM2.
       POSTGRES_RUNTIME_URL: postgresql://${GATEWAY_DB_USER}:${GATEWAY_DB_PASSWORD_URLENCODED}@vm2-postgres:5432/factory?sslmode=verify-full&sslrootcert=/run/certs/ca.crt
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
@@ -483,7 +495,7 @@ services:
       REQUESTS_CA_BUNDLE: /run/certs/ca.crt
       TZ: ${TZ:-Asia/Yekaterinburg}
     volumes:
-      # Конфигурация/код Gateway и Root CA поставляются отдельно от образа.
+      # ╨Ъ╨╛╨╜╤Д╨╕╨│╤Г╤А╨░╤Ж╨╕╤П/╨║╨╛╨┤ Gateway ╨╕ Root CA ╨┐╨╛╤Б╤В╨░╨▓╨╗╤П╤О╤В╤Б╤П ╨╛╤В╨┤╨╡╨╗╤М╨╜╨╛ ╨╛╤В ╨╛╨▒╤А╨░╨╖╨░.
       - ./gateway/app:/app/app:ro
       - ../certs/ca/corp-ca.crt:/run/certs/ca.crt:ro
     depends_on:
@@ -520,9 +532,10 @@ networks:
     external: true
 
 # ==============================================================================
-# VOLUMES — только данные. Конфиги и сертификаты — через bind mounts.
+# VOLUMES тАФ ╤В╨╛╨╗╤М╨║╨╛ ╨┤╨░╨╜╨╜╤Л╨╡. ╨Ъ╨╛╨╜╤Д╨╕╨│╨╕ ╨╕ ╤Б╨╡╤А╤В╨╕╤Д╨╕╨║╨░╤В╤Л тАФ ╤З╨╡╤А╨╡╨╖ bind mounts.
 # ==============================================================================
 volumes:
+  apt-cache-data:
   postgres-auth-data:
   redis-langfuse-data:
   clickhouse-data:

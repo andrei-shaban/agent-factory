@@ -64,7 +64,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_DEFAULT_TIMEOUT=100
 
-# Внутреннее зеркало PyPI (Air-Gap). Передаётся как --build-arg.
+# Внутренние прокси для Debian и PyPI. APT_PROXY указывает на apt-cacher-ng.
+ARG APT_PROXY=
 ARG PIP_INDEX_URL
 ARG PIP_EXTRA_INDEX_URL
 ENV PIP_INDEX_URL=${PIP_INDEX_URL} \
@@ -75,11 +76,15 @@ WORKDIR /build
 # Системные зависимости для компиляции (если нет бинарных wheels).
 # Кэш: скачанные .deb сохраняются между сборками.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    apt-get update \
-    && apt-get install -y --no-install-recommends \
-        build-essential \
-        libpq-dev \
-    && rm -rf /var/lib/apt/lists/*
+    set -eux; \
+    if [ -n "$APT_PROXY" ]; then \
+        echo "Acquire::http::Proxy \"$APT_PROXY\";" > /etc/apt/apt.conf.d/01proxy; \
+        echo "Acquire::https::Proxy \"$APT_PROXY\";" >> /etc/apt/apt.conf.d/01proxy; \
+    fi; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends build-essential libpq-dev; \
+    rm -f /etc/apt/apt.conf.d/01proxy; \
+    rm -rf /var/lib/apt/lists/*
 
 # Изолированное виртуальное окружение для всех зависимостей.
 RUN python -m venv /opt/venv
@@ -102,6 +107,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # Чистый рантайм-образ без компиляторов и заголовков — только то, что нужно для
 # запуска шлюза. Все зависимости взяты из этапа builder.
 FROM ${BASE_IMAGE} AS runtime
+ARG APT_PROXY=
 
 # ------------------------------------------------------------------------------
 # Метаданные (OCI labels)
@@ -146,12 +152,15 @@ ENV ENVIRONMENT=production \
 #             (важно для uvicorn с несколькими воркерами).
 # Кэш: скачанные .deb сохраняются между сборками.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    apt-get update \
-    && apt-get install -y --no-install-recommends \
-        ca-certificates \
-        wget \
-        tini \
-    && rm -rf /var/lib/apt/lists/*
+    set -eux; \
+    if [ -n "$APT_PROXY" ]; then \
+        echo "Acquire::http::Proxy \"$APT_PROXY\";" > /etc/apt/apt.conf.d/01proxy; \
+        echo "Acquire::https::Proxy \"$APT_PROXY\";" >> /etc/apt/apt.conf.d/01proxy; \
+    fi; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates wget tini; \
+    rm -f /etc/apt/apt.conf.d/01proxy; \
+    rm -rf /var/lib/apt/lists/*
 
 # ------------------------------------------------------------------------------
 # Рабочая директория
