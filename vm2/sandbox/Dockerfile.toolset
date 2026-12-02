@@ -55,7 +55,7 @@ COPY ${TOOLSET_REQS} /tmp/requirements.txt
 RUN if [ -d /tmp/wheelhouse ] && [ "$(ls -A /tmp/wheelhouse 2>/dev/null)" ]; then \
         pip install --no-index --find-links=/tmp/wheelhouse -r /tmp/requirements.txt; \
     elif [ -n "${PIP_INDEX_URL}" ]; then \
-        pip install --index-url="${PIP_INDEX_URL}" -r /tmp/requirements.txt; \
+        pip install --trusted-host "$(python -c 'import urllib.parse,sys; print(urllib.parse.urlparse(sys.argv[1]).hostname or "")' "${PIP_INDEX_URL}")" --index-url="${PIP_INDEX_URL}" -r /tmp/requirements.txt; \
     else \
         echo "ERROR: Neither wheelhouse nor PIP_INDEX_URL provided" && exit 1; \
     fi

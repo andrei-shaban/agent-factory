@@ -429,7 +429,9 @@ services:
     image: sameersbn/apt-cacher-ng:3.7.4-20220421
     container_name: vm1-apt-cacher-ng
     restart: unless-stopped
-    # Private package cache; no host port is published.
+    # BuildKit reaches this port via host.docker.internal; firewall should limit access.
+    ports:
+      - "3142:3142"
     volumes:
       - apt-cache-data:/var/cache/apt-cacher-ng
     networks:
@@ -446,12 +448,14 @@ services:
       - --port=8080
       - --overwrite
       - /data/packages
+      - /data/wheelhouse
     environment:
       TZ: ${TZ:-Asia/Yekaterinburg}
     ports:
       - "${VM1_HOST_IP}:8080:8080"
     volumes:
       - ./pypiserver/packages:/data/packages
+      - ../wheelhouse:/data/wheelhouse:ro
     networks:
       - internal
       - cross-vm
@@ -478,6 +482,11 @@ services:
     build:
       context: .
       dockerfile: gateway/Dockerfile
+      args:
+        APT_PROXY: http://host.docker.internal:3142
+      network: host
+      extra_hosts:
+        - "host.docker.internal:host-gateway"
     container_name: vm1-gateway
     restart: unless-stopped
     environment:

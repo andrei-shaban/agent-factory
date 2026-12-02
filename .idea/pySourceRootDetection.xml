@@ -4,6 +4,7 @@
     <option name="sourcePathsSet">
       <set>
         <option value="$PROJECT_DIR$/vm2" />
+        <option value="$PROJECT_DIR$" />
       </set>
     </option>
   </component>
