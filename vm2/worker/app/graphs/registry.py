@@ -101,8 +101,8 @@ class GraphRegistry:
         log.info("Starting graph execution")
 
         handler = langfuse_client.get_callback_handler()
-        trace_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, run_id))
         client = get_client()
+        trace_id = langfuse_client.create_trace_id(seed=run_id)
 
         with client.start_as_current_observation(
             as_type="span",
@@ -159,8 +159,8 @@ class GraphRegistry:
         log.info("Resuming graph after HITL")
 
         handler = langfuse_client.get_callback_handler()
-        trace_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, run_id))
         client = get_client()
+        trace_id = langfuse_client.create_trace_id(seed=run_id)
 
         with client.start_as_current_observation(
             as_type="span",
