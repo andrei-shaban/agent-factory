@@ -10,11 +10,12 @@ services:
       - "443:443"
       - "80:80"
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./rendered/nginx.conf:/etc/nginx/nginx.conf:ro
       - ../certs/vm1/nginx/server.crt:/etc/nginx/certs/server.crt:ro
       - ../certs/vm1/nginx/server.key:/etc/nginx/certs/server.key:ro
       - ../certs/vm1/nginx/langfuse-ingest.crt:/etc/nginx/certs/langfuse-ingest.crt:ro
       - ../certs/vm1/nginx/langfuse-ingest.key:/etc/nginx/certs/langfuse-ingest.key:ro
+      - ./rendered/langfuse-ingest.conf:/etc/nginx/conf.d/langfuse-ingest.conf:ro
       - ../certs/ca/corp-ca.crt:/etc/nginx/certs/ca.crt:ro
       - ./spa/dist:/usr/share/nginx/html:ro
       - nginx-cache:/var/cache/nginx
@@ -33,13 +34,13 @@ services:
     networks:
       frontend:
         aliases:
-          - factory.corp.example.com
-          - langfuse.corp.example.com
+          - factory.${BASE_DOMAIN}
+          - langfuse.${BASE_DOMAIN}
       cross-vm:
         aliases:
-          - factory.corp.example.com
-          - langfuse.corp.example.com
-          - langfuse-ingest.corp.example.com
+          - factory.${BASE_DOMAIN}
+          - langfuse.${BASE_DOMAIN}
+          - langfuse-ingest.${BASE_DOMAIN}
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:80/health"]
       interval: 30s
@@ -96,7 +97,7 @@ services:
       KC_HTTP_ENABLED: "true"
       KC_HEALTH_ENABLED: "true"
       KC_HTTP_RELATIVE_PATH: /auth
-      KC_HOSTNAME: ${KEYCLOAK_HOSTNAME}
+      KC_HOSTNAME: https://factory.${BASE_DOMAIN}/auth
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:-admin}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD}
       TZ: ${TZ:-Asia/Yekaterinburg}
@@ -199,7 +200,7 @@ services:
     environment:
       DATABASE_URL: postgresql://${LANGFUSE_DB_USER}:${LANGFUSE_DB_PASSWORD_URLENCODED}@postgres-auth:5432/langfuse
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET}
-      NEXTAUTH_URL: ${LANGFUSE_NEXTAUTH_URL}
+      NEXTAUTH_URL: https://langfuse.${BASE_DOMAIN}
       HOSTNAME: 0.0.0.0
       NODE_EXTRA_CA_CERTS: /etc/certs/corp-ca.crt
       SALT: ${LANGFUSE_SALT}
@@ -413,6 +414,8 @@ services:
       POSTGRES_RUNTIME_URL: postgresql://${GATEWAY_DB_USER}:${GATEWAY_DB_PASSWORD_URLENCODED}@vm2-postgres:5432/factory?sslmode=verify-full&sslrootcert=/run/certs/ca.crt
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
+      BASE_DOMAIN: ${BASE_DOMAIN}
+      FACTORY_CORS_ORIGIN: https://factory.${BASE_DOMAIN}
       LANGFUSE_HOST: http://langfuse-web:3000
       SSL_CERT_FILE: /run/certs/ca.crt
       REQUESTS_CA_BUNDLE: /run/certs/ca.crt

@@ -1,6 +1,7 @@
 # vm1/gateway/app/main.py
 import asyncio
 import logging
+import os
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -46,6 +47,7 @@ class Settings(BaseSettings):
         "postgresql://factory_gateway:password@10.0.0.2:5432/factory?sslmode=require"
     )
     stale_lock_ttl_minutes: int = 5
+    base_domain: str = Field(default="corp.example.com", validation_alias="BASE_DOMAIN")
     model_config = {"env_file": ".env", "extra": "ignore"}
 
 
@@ -156,7 +158,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["https://factory.corp.example.com"],
+    allow_origins=[os.getenv("FACTORY_CORS_ORIGIN", f"https://factory.{settings.base_domain}")],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

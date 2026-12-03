@@ -35,6 +35,8 @@ import urllib.parse
 from pathlib import Path
 from typing import Dict, Optional
 
+from domain_config import derived_env_keys, normalize_base_domain, public_urls
+
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 if hasattr(sys.stderr, "reconfigure"):
@@ -62,6 +64,8 @@ ALPHABET_ACL = ALPHABET_ALNUM
 # Файлы для рендеринга
 VM1_RENDER_FILES = [
     ("keycloak/realm-export.json", "rendered/realm-export.json"),
+    ("nginx/nginx.conf", "rendered/nginx.conf"),
+    ("nginx/conf.d/langfuse-ingest.conf", "rendered/langfuse-ingest.conf"),
 ]
 
 VM2_RENDER_FILES = [
@@ -270,7 +274,11 @@ def quote_env_value(value: str) -> str:
     raise ValueError("Значение содержит оба типа кавычек — не может быть записано в .env")
 
 
-def update_env_file(env_path: Path, new_secrets: Dict[str, str]) -> int:
+def update_env_file(
+    env_path: Path,
+    new_secrets: Dict[str, str],
+    remove_keys: Optional[set[str]] = None,
+) -> int:
     """Обновляет .env, заменяя значения известных ключей. Возвращает число замен."""
     if not env_path.exists():
         log_error(f"Файл не найден: {env_path}")
@@ -283,6 +291,7 @@ def update_env_file(env_path: Path, new_secrets: Dict[str, str]) -> int:
     # utf-8-sig: снимаем BOM, если он был, и пишем чистый UTF-8 без BOM.
     original_content = env_path.read_text(encoding="utf-8-sig")
     pattern = re.compile(r"^([A-Z0-9_]+)=(.*)$")
+    remove_keys = remove_keys or set()
 
     updated_lines = []
     replaced_count = 0
@@ -292,6 +301,8 @@ def update_env_file(env_path: Path, new_secrets: Dict[str, str]) -> int:
         match = pattern.match(line.strip())
         if match:
             key = match.group(1)
+            if key in remove_keys:
+                continue
             if key in new_secrets and new_secrets[key] is not None:
                 updated_lines.append(f"{key}={quote_env_value(new_secrets[key])}")
                 updated_keys.add(key)
@@ -301,7 +312,7 @@ def update_env_file(env_path: Path, new_secrets: Dict[str, str]) -> int:
 
     missing_keys = [
         key for key, value in new_secrets.items()
-        if key not in updated_keys and value is not None
+        if key not in updated_keys and key not in remove_keys and value is not None
     ]
     if missing_keys:
         if updated_lines and updated_lines[-1].strip():
@@ -425,9 +436,15 @@ def init_vm1(rotate: bool = False) -> Dict[str, str]:
         sys.exit(1)
 
     existing = load_env(env_path)
+    try:
+        base_domain = normalize_base_domain(existing.get("BASE_DOMAIN", ""))
+    except ValueError as exc:
+        log_error(str(exc))
+        sys.exit(1)
     generated = build_vm1_secrets(existing, rotate=rotate)
 
     new_secrets = dict(existing)
+    new_secrets["BASE_DOMAIN"] = base_domain
     new_secrets.update(generated)
 
     # S3-эндпоинт: имя контейнера совпадает с SAN сертификата SeaweedFS.
@@ -438,8 +455,10 @@ def init_vm1(rotate: bool = False) -> Dict[str, str]:
     )
 
     new_secrets.update(urlencode_pairs(new_secrets))
+    public_values = public_urls(base_domain)
+    remove_derived = derived_env_keys()
 
-    replaced = update_env_file(env_path, new_secrets)
+    replaced = update_env_file(env_path, new_secrets, remove_keys=remove_derived)
     if rotate:
         log_info(f"Ротация секретов ВМ №1 выполнена; обновлено {replaced} значений")
     else:
@@ -448,6 +467,8 @@ def init_vm1(rotate: bool = False) -> Dict[str, str]:
     # Рендеринг конфигов
     log_info("Рендеринг конфигураций ВМ №1...")
     env_vars = load_env(env_path)
+    env_vars.update(public_values)
+    env_vars["FACTORY_CORS_ORIGIN"] = f"https://factory.{base_domain}"
 
     required = ["OAUTH2_PROXY_CLIENT_SECRET"]
     missing = [v for v in required if not env_vars.get(v)]
@@ -463,6 +484,8 @@ def init_vm1(rotate: bool = False) -> Dict[str, str]:
     for src_rel, dst_rel in VM1_RENDER_FILES:
         src_path = VM1_DIR / src_rel
         dst_path = VM1_DIR / dst_rel
+        if dst_rel == "nginx/conf.d/langfuse-ingest.conf":
+            dst_path = rendered_dir / "langfuse-ingest.conf"
         if render_file(src_path, dst_path, env_vars, clean_underscore_keys=True):
             log_info(f"  ✓ {src_rel} → {dst_rel}")
             success_count += 1
@@ -484,6 +507,7 @@ def init_vm1(rotate: bool = False) -> Dict[str, str]:
         value = env_vars.get(key, "")
         if not is_placeholder(value):
             shared_keys[key] = value
+    shared_keys["BASE_DOMAIN"] = base_domain
 
     return shared_keys
 
@@ -503,9 +527,11 @@ def init_vm2(shared: Dict[str, str], rotate: bool = False) -> None:
         sys.exit(1)
 
     existing = load_env(env_path)
+    base_domain = normalize_base_domain(shared.get("BASE_DOMAIN") or existing.get("BASE_DOMAIN", ""))
     generated = build_vm2_secrets(shared, existing, rotate=rotate)
 
     new_secrets = dict(existing)
+    new_secrets["BASE_DOMAIN"] = base_domain
     new_secrets.update(generated)
 
     for key in ("GATEWAY_DB_PASSWORD", "REDIS_FACTORY_ACL_PASSWORD", "S3_ACCESS_KEY", "S3_SECRET_KEY") + LANGFUSE_UI_KEYS:
@@ -523,23 +549,22 @@ def init_vm2(shared: Dict[str, str], rotate: bool = False) -> None:
         f"rediss://agui_svc:{new_secrets['REDIS_FACTORY_ACL_PASSWORD']}"
         f"@redis-factory:6379/0?ssl_ca_certs=/etc/certs/corp-ca.crt"
     )
-    new_secrets["LANGFUSE_HOST"] = (
-        configured_value(existing, "LANGFUSE_HOST") or "https://langfuse-ingest.corp.example.com"
-    )
+    derived_values = public_urls(base_domain)
     new_secrets["SEAWEED_S3_ENDPOINT"] = (
         configured_value(existing, "SEAWEED_S3_ENDPOINT") or "https://seaweedfs-s3:8333"
     )
     new_secrets["POSTGRES_BACKUP_S3_ENDPOINT"] = (
         configured_value(existing, "POSTGRES_BACKUP_S3_ENDPOINT") or "https://seaweedfs-s3:8333"
     )
-    new_secrets["PYPI_MIRROR_URL"] = (
-        configured_value(existing, "PYPI_MIRROR_URL") or "http://pypiserver:8080"
-    )
     new_secrets.setdefault("SANDBOX_DOCKER_SOCKET", "/run/user/1000/docker.sock")
 
     new_secrets.update(urlencode_pairs(new_secrets))
 
-    replaced = update_env_file(env_path, new_secrets)
+    replaced = update_env_file(
+        env_path,
+        new_secrets,
+        remove_keys=derived_env_keys(),
+    )
     log_info(f"Секреты ВМ №2 обработаны; обновлено {replaced} значений")
 
     synced = [k for k in shared.keys() if k in new_secrets and shared[k] == new_secrets[k]]

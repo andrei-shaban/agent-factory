@@ -58,6 +58,8 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from domain_config import public_hostnames, read_base_domain
+
 # ==============================================================================
 # КОНСТАНТЫ
 # ==============================================================================
@@ -252,6 +254,8 @@ def build_node_certificate(
 def main():
     parser = argparse.ArgumentParser(description="PKI generator for Factory Agents Platform (Blueprint v5.3.1.)")
     parser.add_argument("--certs-dir", type=Path, default=DEFAULT_CERTS_DIR, help="Directory for certificates")
+    parser.add_argument("--vm1-env", type=Path, default=Path(__file__).parent / "vm1" / ".env",
+                        help="VM1 .env supplying BASE_DOMAIN for public certificate SANs")
     parser.add_argument("--organization", type=str, default="Factory Agents Platform", help="Organization name")
     parser.add_argument("--no-archive", action="store_true", help="Disable archiving of old certificates")
     parser.add_argument("--pfx-password", type=str, default=None, help="Password for PFX bundles")
@@ -267,6 +271,8 @@ def main():
     args = parser.parse_args()
 
     certs_dir: Path = args.certs_dir
+    base_domain = read_base_domain(args.vm1_env)
+    hosts = public_hostnames(base_domain)
     archive_dir = certs_dir / "archive"
     organization = args.organization
     pfx_password = args.pfx_password or secrets.token_urlsafe(18)
@@ -293,9 +299,9 @@ def main():
 
         key, cert = build_node_certificate(
             ca_key=ca_key, ca_cert=ca_cert,
-            common_name="langfuse-ingest.corp.example.com",
+            common_name=hosts["langfuse_ingest"],
             organization=organization,
-            dns_names=["langfuse-ingest.corp.example.com", "localhost"],
+            dns_names=[hosts["langfuse_ingest"], "localhost"],
             ip_addresses=[], is_server=True, is_client=False,
         )
         save_private_key(key, output_dir / "langfuse-ingest.key")
@@ -393,14 +399,14 @@ def main():
     # 2. NGINX TLS (ВМ №1)
     print("[2/7] Generating nginx TLS certificate (ВМ №1)...")
     nginx_key, nginx_cert = build_node_certificate(
-        ca_key=ca_key, ca_cert=ca_cert, common_name="factory.corp.example.com",
+        ca_key=ca_key, ca_cert=ca_cert, common_name=hosts["factory"],
         organization=organization,
-        dns_names=["factory.corp.example.com", "langfuse.corp.example.com", "localhost"],
+        dns_names=[hosts["factory"], hosts["langfuse"], "localhost"],
         ip_addresses=[], is_server=True, is_client=False,
     )
     save_private_key(nginx_key, certs_dir / "vm1" / "nginx" / "server.key")
     save_certificate(nginx_cert, certs_dir / "vm1" / "nginx" / "server.crt")
-    print(f"   CN: factory.corp.example.com | SAN: factory, langfuse, localhost\n")
+    print(f"   CN: {hosts['factory']} | SAN: {hosts['factory']}, {hosts['langfuse']}, localhost\n")
 
     # 3. КЛИЕНТСКИЙ СЕРТИФИКАТ WORKER (ВМ №2)
     print("[3/7] Generating worker client certificate (ВМ №2)...")
@@ -443,14 +449,14 @@ def main():
     print("[6/8] Generating VM1 Langfuse OTel-ingest server certificate...")
     ingest_key, ingest_cert = build_node_certificate(
         ca_key=ca_key, ca_cert=ca_cert,
-        common_name="langfuse-ingest.corp.example.com",
+        common_name=hosts["langfuse_ingest"],
         organization=organization,
-        dns_names=["langfuse-ingest.corp.example.com", "localhost"],
+        dns_names=[hosts["langfuse_ingest"], "localhost"],
         ip_addresses=[], is_server=True, is_client=False,
     )
     save_private_key(ingest_key, certs_dir / "vm1" / "nginx" / "langfuse-ingest.key")
     save_certificate(ingest_cert, certs_dir / "vm1" / "nginx" / "langfuse-ingest.crt")
-    print("   CN: langfuse-ingest.corp.example.com\\n")
+    print(f"   CN: {hosts['langfuse_ingest']}\\n")
 
     # 7. SEAWEEDFS S3 SERVER CERTIFICATE (ВМ №2)
     print("[6/8] Generating SeaweedFS S3 server certificate (ВМ №2)...")

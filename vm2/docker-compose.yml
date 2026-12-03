@@ -18,7 +18,8 @@ services:
       POSTGRES_RUNTIME_URL: postgresql://${WORKER_DB_USER}:${WORKER_DB_PASSWORD}@vm2-postgres:5432/factory
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
-      LANGFUSE_HOST: ${LANGFUSE_HOST}
+      BASE_DOMAIN: ${BASE_DOMAIN}
+      LANGFUSE_HOST: https://langfuse-ingest.${BASE_DOMAIN}
       LANGFUSE_DEBUG: ${LANGFUSE_DEBUG:-false}
       LANGFUSE_SAMPLE_RATE: ${LANGFUSE_SAMPLE_RATE:-1.0}
       LANGFUSE_OTEL_COMPRESSION: ${LANGFUSE_OTEL_COMPRESSION:-gzip}
@@ -39,7 +40,7 @@ services:
       WHEEL_CACHE_HOST_PATH: ${WHEEL_CACHE_HOST_PATH:-/srv/factory/wheel-cache}
       SANDBOX_RUNS_HOST_PATH: ${SANDBOX_RUNS_HOST_PATH:-/srv/factory/runs}
       TOOLSET_IMAGE_EXCEL: ${TOOLSET_IMAGE_EXCEL:-factory/toolset-excel:1.0.0}
-      PYPI_MIRROR_URL: ${PYPI_MIRROR_URL}
+      PYPI_MIRROR_URL: https://factory.${BASE_DOMAIN}/pypi/simple/
       GPU_ENDPOINT_URL: ${GPU_ENDPOINT_URL}
       GPU_CLIENT_CERT: /etc/certs/vm2-client.crt
       GPU_CLIENT_KEY: /etc/certs/vm2-client.key

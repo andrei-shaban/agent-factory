@@ -151,18 +151,18 @@
       "consentRequired": false,
       "protocol": "openid-connect",
       "fullScopeAllowed": true,
-      "rootUrl": "https://factory.corp.example.com",
+      "rootUrl": "https://factory.${BASE_DOMAIN}",
       "baseUrl": "/",
       "adminUrl": "/",
       "redirectUris": [
-        "https://factory.corp.example.com/*",
-        "https://factory.corp.example.com/oauth2/callback",
-        "https://langfuse.corp.example.com/*",
-        "https://langfuse.corp.example.com/oauth2/callback"
+        "https://factory.${BASE_DOMAIN}/*",
+        "https://factory.${BASE_DOMAIN}/oauth2/callback",
+        "https://langfuse.${BASE_DOMAIN}/*",
+        "https://langfuse.${BASE_DOMAIN}/oauth2/callback"
       ],
       "webOrigins": [
-        "https://factory.corp.example.com",
-        "https://langfuse.corp.example.com"
+        "https://factory.${BASE_DOMAIN}",
+        "https://langfuse.${BASE_DOMAIN}"
       ],
       "defaultClientScopes": [
         "profile",
@@ -182,7 +182,7 @@
         "login_theme": "keycloak",
         "oidc.ciba.grant.enabled": "false",
         "oauth2.device.authorization.grant.enabled": "false",
-        "post.logout.redirect.uris": "https://factory.corp.example.com/* https://langfuse.corp.example.com/*",
+        "post.logout.redirect.uris": "https://factory.${BASE_DOMAIN}/* https://langfuse.${BASE_DOMAIN}/*",
         "saml.assertion.signature": "false",
         "saml.client.signature": "false",
         "saml.encrypt": "false",
@@ -262,14 +262,14 @@
       "consentRequired": false,
       "protocol": "openid-connect",
       "fullScopeAllowed": true,
-      "rootUrl": "https://langfuse.corp.example.com",
+      "rootUrl": "https://langfuse.${BASE_DOMAIN}",
       "baseUrl": "/",
       "adminUrl": "/",
       "redirectUris": [
-        "https://langfuse.corp.example.com/api/auth/callback/*"
+        "https://langfuse.${BASE_DOMAIN}/api/auth/callback/*"
       ],
       "webOrigins": [
-        "https://langfuse.corp.example.com"
+        "https://langfuse.${BASE_DOMAIN}"
       ],
       "defaultClientScopes": [
         "profile",
@@ -289,7 +289,7 @@
         "login_theme": "keycloak",
         "oidc.ciba.grant.enabled": "false",
         "oauth2.device.authorization.grant.enabled": "false",
-        "post.logout.redirect.uris": "https://langfuse.corp.example.com/*",
+        "post.logout.redirect.uris": "https://langfuse.${BASE_DOMAIN}/*",
         "saml.assertion.signature": "false",
         "saml.client.signature": "false",
         "saml.encrypt": "false",

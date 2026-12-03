@@ -14,6 +14,16 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """Глобальные настройки приложения Worker."""
 
+    def model_post_init(self, __context) -> None:
+        from domain_config import normalize_base_domain, public_urls
+
+        domain = normalize_base_domain(self.base_domain)
+        derived = public_urls(domain)
+        if not self.langfuse_host:
+            self.langfuse_host = derived["LANGFUSE_HOST"]
+        if not self.pypi_mirror_url:
+            self.pypi_mirror_url = derived["PYPI_MIRROR_URL"]
+
     # ==============================================================================
     # BASIC
     # ==============================================================================
@@ -44,7 +54,8 @@ class Settings(BaseSettings):
     # Blueprint §3.4: "Инжест — отдельный server_name на 443, mTLS."
     langfuse_public_key: str = Field(default="")
     langfuse_secret_key: str = Field(default="")
-    langfuse_host: str = Field(default="https://langfuse-ingest.corp.example.com")
+    base_domain: str = Field(default="corp.example.com", validation_alias="BASE_DOMAIN")
+    langfuse_host: str = Field(default="")
     langfuse_client_cert_path: str = Field(default="/etc/certs/vm2-client.crt")
     langfuse_client_key_path: str = Field(default="/etc/certs/vm2-client.key")
     langfuse_ca_cert_path: str = Field(default="/etc/certs/ca.crt")
@@ -116,13 +127,25 @@ class Settings(BaseSettings):
     # ==============================================================================
     # PYPI MIRROR (ВМ №1)
     # ==============================================================================
-    pypi_mirror_url: str = Field(default="http://vm1-pypiserver:8080")
+    pypi_mirror_url: str = Field(default="")
 
     # ==============================================================================
     # AIR-GAP / TELEMETRY
     # ==============================================================================
     langsmith_tracing: bool = Field(default=False)
     langchain_tracing_v2: bool = Field(default=False)
+
+    def model_post_init(self, __context) -> None:
+        import re
+
+        domain = self.base_domain.strip().rstrip(".").lower()
+        labels = domain.split(".")
+        if len(labels) < 2 or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", x) for x in labels):
+            raise ValueError("BASE_DOMAIN must be a valid bare DNS suffix")
+        if not self.langfuse_host:
+            self.langfuse_host = f"https://langfuse-ingest.{domain}"
+        if not self.pypi_mirror_url:
+            self.pypi_mirror_url = f"https://factory.{domain}/pypi/simple/"
 
     model_config = SettingsConfigDict(
         env_file=".env",
