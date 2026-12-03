@@ -1,4 +1,11 @@
 # vm1/docker-compose.yml
+# Контекст: оркестрация узла ВМ №1 (периметр, аутентификация, observability,
+# зеркала, AG-UI Gateway). Образы — статичные рантаймы; код, конфиги, сертификаты
+# и генерируемые артефакты поставляются отдельно через bind-mount (принцип
+# автономности артефактов, SSOT §1). Конфиги nginx/realm берутся из rendered/
+# (подстановка BASE_DOMAIN). Статика SPA и индекс scenarios.json подаются в корень
+# nginx. Сеть cross-vm — внешняя (общая с ВМ №2 на dev-стенде одного хоста).
+
 name: factory-vm1
 
 services:
@@ -18,6 +25,7 @@ services:
       - ./rendered/langfuse-ingest.conf:/etc/nginx/conf.d/langfuse-ingest.conf:ro
       - ../certs/ca/corp-ca.crt:/etc/nginx/certs/ca.crt:ro
       - ./spa/dist:/usr/share/nginx/html:ro
+      - ./rendered/scenarios.json:/usr/share/nginx/html/scenarios.json:ro
       - nginx-cache:/var/cache/nginx
       - nginx-logs:/var/log/nginx
     environment:
