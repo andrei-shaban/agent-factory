@@ -1,2996 +1,519 @@
-<!doctype html>
-<html lang="ru" data-theme="light" data-density="comfort">
+<!-- preview/prev.html -->
+<!--
+Контекст: интерактивный концепт-превью операционной панели «Фабрика агентов»,
+синхронизированный с docs/interfaces.md v0.3 (утверждённое приложение к SSOT
+readme.md v5.3.1). Демонстрирует зоны v1, словарь состояний, маппинг канонических
+AG-UI событий, контролируемую HITL-форму с idempotency_key и реконнект. Данные
+seeded/симулированы; файл автономный (Air-Gap: без CDN, системные шрифты).
+Не является runtime-артефактом SPA — продакшен-сборка живёт в spa/ -> vm1/spa/dist/.
+Отложенные зоны (сводка, командная палитра, dry-run, inline-трейс) намеренно отсутствуют.
+-->
+<!DOCTYPE html>
+<html lang="ru" class="dark">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Фабрика агентов — Операционная панель (Preview)</title>
-
-  <style>
-    /* ============================================================
-       Preview CSS — производная от globals.css концепции
-       Без Tailwind/shadcn runtime, чтобы открыть локально в браузере.
-       ============================================================ */
-
-    :root {
-      color-scheme: light;
-
-      /* Brand tokens */
-      --color-bg-primary: #f6f6f6;
-      --color-bg-secondary: #ffffff;
-      --color-bg-tertiary: #eaeaea;
-      --color-text-primary: #202020;
-      --color-text-secondary: #5b5b66;
-      --color-border: #cccccc;
-      --color-accent: #7a6748;
-      --color-accent-hover: #6b5a40;
-      --color-gold-soft: #c9a674;
-      --color-success: #4a6b4a;
-      --color-warning: #96551d;
-      --color-danger: #8a3a3a;
-      --color-info: #35688a;
-
-      /* Roles */
-      --background: var(--color-bg-primary);
-      --foreground: var(--color-text-primary);
-      --card: var(--color-bg-secondary);
-      --card-foreground: var(--color-text-primary);
-      --muted: var(--color-bg-tertiary);
-      --muted-foreground: var(--color-text-secondary);
-      --border: var(--color-border);
-      --input: var(--color-border);
-      --primary: var(--color-accent);
-      --primary-foreground: #ffffff;
-      --secondary: var(--color-bg-tertiary);
-      --secondary-foreground: var(--color-text-primary);
-      --accent-surface: color-mix(in srgb, var(--color-accent) 12%, var(--color-bg-secondary));
-      --accent-surface-foreground: var(--color-text-primary);
-      --destructive: var(--color-danger);
-      --destructive-foreground: #ffffff;
-      --success: var(--color-success);
-      --warning: var(--color-warning);
-      --info: var(--color-info);
-      --ring: var(--color-accent);
-
-      /* Geometry */
-      --radius-sm: 8px;
-      --radius-md: 12px;
-      --radius-lg: 16px;
-
-      /* Spacing */
-      --space-1: 4px;
-      --space-2: 8px;
-      --space-3: 12px;
-      --space-4: 16px;
-      --space-5: 24px;
-      --space-6: 32px;
-
-      /* Typography */
-      --text-xs: 11px;
-      --text-sm: 12.5px;
-      --text-base: 13.5px;
-      --text-md: 14px;
-      --text-lg: 16px;
-      --text-xl: 18px;
-      --text-2xl: 20px;
-      --text-3xl: 24px;
-
-      /* Z-index */
-      --z-sticky: 200;
-      --z-dropdown: 100;
-      --z-modal-backdrop: 400;
-      --z-modal: 500;
-      --z-popover: 600;
-      --z-tooltip: 700;
-      --z-toast: 800;
-
-      /* Shadows */
-      --shadow-xs: 0 1px 2px rgb(0 0 0 / .05);
-      --shadow-sm: 0 2px 4px rgb(0 0 0 / .08);
-      --shadow-md: 0 4px 8px rgb(0 0 0 / .12);
-      --shadow-lg: 0 8px 16px rgb(0 0 0 / .16);
-      --shadow-xl: 0 12px 24px rgb(0 0 0 / .20);
-
-      /* Motion */
-      --ease-in: cubic-bezier(0.4, 0, 1, 1);
-      --ease-out: cubic-bezier(0, 0, 0.2, 1);
-      --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
-      --duration-fast: 100ms;
-      --duration-normal: 150ms;
-      --duration-slow: 250ms;
-    }
-
-    .dark {
-      color-scheme: dark;
-
-      --color-bg-primary: #0f0e0d;
-      --color-bg-secondary: #1a1816;
-      --color-bg-tertiary: #252220;
-      --color-text-primary: #f0ece6;
-      --color-text-secondary: #a09688;
-      --color-border: #3d352d;
-      --color-accent: #b08d57;
-      --color-accent-hover: #c9a674;
-      --color-gold-soft: #8a6d3d;
-      --color-success: #86c07a;
-      --color-warning: #e0a33e;
-      --color-danger: #e07a6a;
-      --color-info: #7cc0e8;
-
-      --primary-foreground: #171310;
-      --destructive-foreground: #241110;
-      --accent-surface: color-mix(in srgb, var(--color-accent) 14%, var(--color-bg-secondary));
-    }
-
-    [data-density="compact"] {
-      --space-1: 3px;
-      --space-2: 6px;
-      --space-3: 8px;
-      --space-4: 10px;
-      --space-5: 14px;
-      --space-6: 20px;
-      --radius-md: 10px;
-      --radius-lg: 12px;
-      --text-base: 13px;
-      --text-md: 13.5px;
-    }
-
-    * {
-      box-sizing: border-box;
-    }
-
-    html,
-    body {
-      height: 100%;
-    }
-
-    body {
-      margin: 0;
-      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
-      background: var(--background);
-      color: var(--foreground);
-      line-height: 1.5;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    :focus-visible {
-      outline: 2px solid var(--ring);
-      outline-offset: 2px;
-      border-radius: 6px;
-    }
-
-    ::selection {
-      background: color-mix(in srgb, var(--color-accent) 30%, transparent);
-    }
-
-    button,
-    input,
-    textarea,
-    select {
-      font: inherit;
-    }
-
-    .hidden {
-      display: none !important;
-    }
-
-    .num {
-      font-variant-numeric: tabular-nums;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    }
-
-    .app {
-      display: grid;
-      grid-template-rows: auto 1fr;
-      height: 100vh;
-      min-height: 0;
-    }
-
-    .topbar {
-      display: flex;
-      align-items: center;
-      gap: var(--space-3);
-      padding: var(--space-2) var(--space-4);
-      border-bottom: 1px solid var(--border);
-      background: var(--card);
-      position: sticky;
-      top: 0;
-      z-index: var(--z-sticky);
-      min-height: 52px;
-    }
-
-    .brand {
-      font-weight: 800;
-      letter-spacing: -0.01em;
-      white-space: nowrap;
-    }
-
-    .brand-accent {
-      color: var(--color-accent);
-    }
-
-    .breadcrumb {
-      color: var(--muted-foreground);
-      font-size: var(--text-sm);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .spacer {
-      flex: 1;
-    }
-
-    .toolbar {
-      display: flex;
-      align-items: center;
-      gap: var(--space-2);
-      flex-wrap: wrap;
-      justify-content: flex-end;
-    }
-
-    .status {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: var(--text-sm);
-      color: var(--muted-foreground);
-      white-space: nowrap;
-    }
-
-    .status-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--success);
-      flex: none;
-    }
-
-    .status[data-state="reconnecting"] .status-dot {
-      background: var(--warning);
-      animation: pulse 1.2s var(--ease-in-out) infinite;
-    }
-
-    .status[data-state="offline-alive"] .status-dot {
-      background: var(--muted-foreground);
-    }
-
-    .status[data-state="error"] .status-dot {
-      background: var(--destructive);
-    }
-
-    .shell {
-      display: grid;
-      grid-template-columns: 240px minmax(0, 1fr);
-      min-height: 0;
-    }
-
-    .sidebar {
-      border-right: 1px solid var(--border);
-      background: var(--card);
-      padding: var(--space-3);
-      display: flex;
-      flex-direction: column;
-      gap: var(--space-2);
-      overflow: auto;
-      min-height: 0;
-    }
-
-    .nav-section-title {
-      font-size: var(--text-xs);
-      text-transform: uppercase;
-      letter-spacing: .06em;
-      color: var(--muted-foreground);
-      margin: var(--space-2) 0 var(--space-1);
-      padding-left: var(--space-2);
-    }
-
-    .nav-btn {
-      width: 100%;
-      text-align: left;
-      background: transparent;
-      border: 1px solid transparent;
-      border-radius: var(--radius-md);
-      padding: var(--space-2) var(--space-3);
-      color: var(--foreground);
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      gap: var(--space-2);
-      transition:
-        background-color var(--duration-normal) var(--ease-in-out),
-        border-color var(--duration-normal) var(--ease-in-out);
-    }
-
-    .nav-btn:hover {
-      background: var(--accent-surface);
-    }
-
-    .nav-btn[aria-current="page"] {
-      background: color-mix(in srgb, var(--color-accent) 12%, var(--card));
-      border-color: color-mix(in srgb, var(--color-accent) 22%, var(--border));
-      font-weight: 700;
-      box-shadow: inset 2px 0 0 var(--color-accent);
-    }
-
-    .nav-icon {
-      width: 18px;
-      text-align: center;
-      color: var(--muted-foreground);
-    }
-
-    .main {
-      overflow: auto;
-      padding: var(--space-4);
-      min-height: 0;
-    }
-
-    .view {
-      display: none;
-      min-height: 100%;
-    }
-
-    .view.active {
-      display: block;
-    }
-
-    .page-head {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: var(--space-3);
-      margin-bottom: var(--space-4);
-      flex-wrap: wrap;
-    }
-
-    .page-title {
-      margin: 0;
-      font-size: var(--text-2xl);
-      line-height: 1.2;
-      letter-spacing: -0.01em;
-    }
-
-    .page-subtitle {
-      margin: 4px 0 0;
-      color: var(--muted-foreground);
-      font-size: var(--text-base);
-    }
-
-    .card {
-      background: var(--card);
-      color: var(--card-foreground);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      padding: var(--space-4);
-      box-shadow: var(--shadow-sm);
-    }
-
-    .card-header {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: var(--space-3);
-      margin-bottom: var(--space-3);
-    }
-
-    .card-title {
-      margin: 0;
-      font-size: var(--text-lg);
-      font-weight: 750;
-    }
-
-    .card-description {
-      margin: 4px 0 0;
-      color: var(--muted-foreground);
-      font-size: var(--text-sm);
-    }
-
-    .metric-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: var(--space-3);
-      margin-bottom: var(--space-4);
-    }
-
-    .dashboard-card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      padding: var(--space-4);
-      box-shadow: var(--shadow-sm);
-      min-height: 120px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-    }
-
-    .dashboard-card-title {
-      color: var(--muted-foreground);
-      font-size: var(--text-sm);
-      margin-bottom: var(--space-2);
-    }
-
-    .dashboard-card-value {
-      font-size: var(--text-3xl);
-      font-weight: 850;
-      line-height: 1;
-      margin-bottom: var(--space-2);
-    }
-
-    .dashboard-card-foot {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: var(--space-2);
-      color: var(--muted-foreground);
-      font-size: var(--text-xs);
-    }
-
-    .grid-2 {
-      display: grid;
-      grid-template-columns: minmax(0, 1.35fr) minmax(280px, .85fr);
-      gap: var(--space-3);
-    }
-
-    .catalog-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-      gap: var(--space-3);
-    }
-
-    .scenario-card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      padding: var(--space-4);
-      box-shadow: var(--shadow-sm);
-      display: flex;
-      flex-direction: column;
-      gap: var(--space-3);
-    }
-
-    .scenario-top {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: var(--space-2);
-    }
-
-    .scenario-name {
-      font-weight: 800;
-      font-size: var(--text-lg);
-      margin: 0;
-    }
-
-    .scenario-desc {
-      color: var(--muted-foreground);
-      font-size: var(--text-base);
-      margin: 0;
-      min-height: 42px;
-    }
-
-    .scenario-meta {
-      display: flex;
-      flex-wrap: wrap;
-      gap: var(--space-2);
-      color: var(--muted-foreground);
-      font-size: var(--text-xs);
-    }
-
-    .scenario-actions {
-      display: flex;
-      gap: var(--space-2);
-      flex-wrap: wrap;
-      margin-top: auto;
-    }
-
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: var(--space-2);
-      min-height: 36px;
-      padding: 8px var(--space-3);
-      border-radius: var(--radius-md);
-      border: 1px solid transparent;
-      font-weight: 700;
-      font-size: var(--text-base);
-      cursor: pointer;
-      user-select: none;
-      white-space: nowrap;
-      transition:
-        background-color var(--duration-normal) var(--ease-in-out),
-        border-color var(--duration-normal) var(--ease-in-out),
-        color var(--duration-normal) var(--ease-in-out),
-        box-shadow var(--duration-normal) var(--ease-in-out);
-    }
-
-    .btn:disabled,
-    .btn.is-locked {
-      opacity: .6;
-      pointer-events: none;
-    }
-
-    .btn-sm {
-      min-height: 30px;
-      padding: 5px 10px;
-      font-size: var(--text-sm);
-      border-radius: var(--radius-sm);
-    }
-
-    .btn-primary {
-      background: linear-gradient(
-        180deg,
-        color-mix(in srgb, var(--primary) 88%, white 12%),
-        var(--primary)
-      );
-      color: var(--primary-foreground);
-      border-color: color-mix(in srgb, var(--primary) 70%, black 30%);
-      box-shadow:
-        inset 0 1px 0 rgb(255 255 255 / .18),
-        0 6px 14px color-mix(in srgb, var(--primary) 22%, transparent);
-    }
-
-    .btn-primary:hover {
-      background: var(--color-accent-hover);
-    }
-
-    .btn-secondary {
-      background: var(--secondary);
-      color: var(--secondary-foreground);
-      border-color: var(--border);
-    }
-
-    .btn-outline {
-      background: transparent;
-      color: var(--foreground);
-      border-color: var(--border);
-    }
-
-    .btn-outline:hover {
-      background: var(--accent-surface);
-    }
-
-    .btn-ghost {
-      background: transparent;
-      color: var(--muted-foreground);
-    }
-
-    .btn-ghost:hover {
-      background: var(--accent-surface);
-      color: var(--foreground);
-    }
-
-    .btn-danger {
-      color: var(--destructive);
-      background: color-mix(in srgb, var(--destructive) 12%, transparent);
-      border-color: color-mix(in srgb, var(--destructive) 35%, transparent);
-    }
-
-    .btn-icon {
-      width: 36px;
-      min-width: 36px;
-      padding: 0;
-    }
-
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--muted);
-      color: var(--muted-foreground);
-      padding: 3px 10px;
-      font-size: var(--text-xs);
-      font-weight: 800;
-      letter-spacing: .02em;
-      white-space: nowrap;
-    }
-
-    .badge::before {
-      content: "";
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: currentColor;
-      flex: none;
-    }
-
-    .badge[data-state="running"] {
-      color: var(--info);
-      background: color-mix(in srgb, var(--info) 11%, transparent);
-      border-color: color-mix(in srgb, var(--info) 34%, transparent);
-    }
-
-    .badge[data-state="waiting-hitl"],
-    .badge[data-state="waiting"],
-    .badge[data-state="paused"] {
-      color: var(--warning);
-      background: color-mix(in srgb, var(--warning) 11%, transparent);
-      border-color: color-mix(in srgb, var(--warning) 36%, transparent);
-    }
-
-    .badge[data-state="done"],
-    .badge[data-state="approved"],
-    .badge[data-state="success"] {
-      color: var(--success);
-      background: color-mix(in srgb, var(--success) 11%, transparent);
-      border-color: color-mix(in srgb, var(--success) 34%, transparent);
-    }
-
-    .badge[data-state="failed"],
-    .badge[data-state="rejected"],
-    .badge[data-state="error"],
-    .badge[data-state="danger"] {
-      color: var(--destructive);
-      background: color-mix(in srgb, var(--destructive) 11%, transparent);
-      border-color: color-mix(in srgb, var(--destructive) 36%, transparent);
-    }
-
-    .badge[data-state="queued"],
-    .badge[data-state="muted"],
-    .badge[data-state="deprecated"] {
-      color: var(--muted-foreground);
-      background: var(--muted);
-      border-color: var(--border);
-    }
-
-    .badge[data-state="offline-alive"] {
-      color: var(--color-accent);
-      background: color-mix(in srgb, var(--color-accent) 13%, transparent);
-      border-color: color-mix(in srgb, var(--color-accent) 35%, transparent);
-    }
-
-    .badge[data-state="gold"] {
-      color: var(--color-accent);
-      background: color-mix(in srgb, var(--color-accent) 13%, transparent);
-      border-color: color-mix(in srgb, var(--color-accent) 35%, transparent);
-    }
-
-    .banner {
-      display: flex;
-      align-items: flex-start;
-      gap: var(--space-2);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-md);
-      padding: 10px var(--space-3);
-      font-size: var(--text-base);
-      background: var(--muted);
-      color: var(--foreground);
-    }
-
-    .banner[data-tone="info"] {
-      color: var(--info);
-      background: color-mix(in srgb, var(--info) 10%, transparent);
-      border-color: color-mix(in srgb, var(--info) 34%, transparent);
-    }
-
-    .banner[data-tone="warning"] {
-      color: var(--warning);
-      background: color-mix(in srgb, var(--warning) 10%, transparent);
-      border-color: color-mix(in srgb, var(--warning) 36%, transparent);
-    }
-
-    .banner[data-tone="danger"] {
-      color: var(--destructive);
-      background: color-mix(in srgb, var(--destructive) 10%, transparent);
-      border-color: color-mix(in srgb, var(--destructive) 36%, transparent);
-    }
-
-    .banner[data-tone="success"] {
-      color: var(--success);
-      background: color-mix(in srgb, var(--success) 10%, transparent);
-      border-color: color-mix(in srgb, var(--success) 34%, transparent);
-    }
-
-    .input,
-    .select,
-    textarea.input {
-      width: 100%;
-      background: var(--card);
-      color: var(--foreground);
-      border: 1px solid var(--input);
-      border-radius: var(--radius-md);
-      padding: 8px var(--space-3);
-      min-height: 36px;
-    }
-
-    textarea.input {
-      min-height: 80px;
-      resize: vertical;
-    }
-
-    .input::placeholder {
-      color: color-mix(in srgb, var(--muted-foreground) 75%, transparent);
-    }
-
-    .input:focus-visible,
-    .select:focus-visible,
-    textarea.input:focus-visible {
-      outline: none;
-      border-color: var(--ring);
-      box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 22%, transparent);
-    }
-
-    .field {
-      display: grid;
-      gap: 6px;
-    }
-
-    .label {
-      font-size: var(--text-sm);
-      color: var(--muted-foreground);
-      font-weight: 650;
-    }
-
-    .table-wrap {
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      background: var(--card);
-      overflow: auto;
-    }
-
-    .table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: var(--text-base);
-    }
-
-    .table th {
-      text-align: left;
-      border-bottom: 1px solid var(--border);
-      background: var(--muted);
-      color: var(--muted-foreground);
-      padding: 10px var(--space-3);
-      font-size: var(--text-xs);
-      text-transform: uppercase;
-      letter-spacing: .05em;
-      white-space: nowrap;
-    }
-
-    .table td {
-      padding: 10px var(--space-3);
-      border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-      vertical-align: middle;
-    }
-
-    .table tbody tr:hover {
-      background: var(--accent-surface);
-    }
-
-    .table tbody tr:last-child td {
-      border-bottom: 0;
-    }
-
-    .filters {
-      display: flex;
-      gap: var(--space-2);
-      flex-wrap: wrap;
-      margin-bottom: var(--space-3);
-    }
-
-    .run-layout {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) 360px;
-      gap: var(--space-3);
-      min-height: calc(100vh - 150px);
-    }
-
-    .feed {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      display: flex;
-      flex-direction: column;
-      min-height: 0;
-      overflow: hidden;
-      box-shadow: var(--shadow-sm);
-    }
-
-    .feed-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: var(--space-2);
-      padding: var(--space-3);
-      border-bottom: 1px solid var(--border);
-      background: color-mix(in srgb, var(--muted) 60%, var(--card));
-    }
-
-    .feed-title {
-      display: flex;
-      align-items: center;
-      gap: var(--space-2);
-      min-width: 0;
-    }
-
-    .feed-title strong {
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .feed-scroll {
-      padding: var(--space-3);
-      overflow: auto;
-      display: flex;
-      flex-direction: column;
-      gap: var(--space-3);
-      flex: 1;
-      min-height: 0;
-    }
-
-    .msg {
-      display: grid;
-      gap: 6px;
-      max-width: min(92%, 820px);
-    }
-
-    .msg.user {
-      align-self: flex-end;
-      margin-left: auto;
-    }
-
-    .msg.agent {
-      align-self: flex-start;
-    }
-
-    .msg-bubble {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      padding: var(--space-3);
-    }
-
-    .msg.user .msg-bubble {
-      background: color-mix(in srgb, var(--primary) 12%, var(--card));
-    }
-
-    .msg-meta {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      font-size: var(--text-xs);
-      color: var(--muted-foreground);
-    }
-
-    .thought {
-      color: var(--muted-foreground);
-      border: 1px dashed var(--border);
-      background: var(--muted);
-      border-radius: var(--radius-md);
-      padding: 10px var(--space-3);
-      font-size: var(--text-base);
-    }
-
-    .tool-card {
-      border: 1px solid var(--border);
-      background: var(--card);
-      border-radius: var(--radius-md);
-      overflow: hidden;
-    }
-
-    .tool-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: var(--space-2);
-      background: var(--muted);
-      border-bottom: 1px solid var(--border);
-      padding: 9px var(--space-3);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: var(--text-sm);
-    }
-
-    .tool-body {
-      padding: 10px var(--space-3);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: var(--text-sm);
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-      color: var(--muted-foreground);
-    }
-
-    .hitl {
-      background: var(--card);
-      border: 1px solid color-mix(in srgb, var(--warning) 42%, var(--border));
-      box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 9%, transparent);
-      border-radius: var(--radius-lg);
-      padding: var(--space-3);
-      display: grid;
-      gap: var(--space-3);
-    }
-
-    .hitl[data-state="approved"] {
-      border-color: color-mix(in srgb, var(--success) 42%, var(--border));
-      box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 9%, transparent);
-    }
-
-    .hitl[data-state="rejected"] {
-      border-color: color-mix(in srgb, var(--destructive) 42%, var(--border));
-      box-shadow: 0 0 0 3px color-mix(in srgb, var(--destructive) 9%, transparent);
-    }
-
-    .hitl[data-state="locked"] {
-      opacity: .92;
-    }
-
-    .hitl-head {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: var(--space-2);
-      flex-wrap: wrap;
-    }
-
-    .diff-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: var(--text-base);
-    }
-
-    .diff-table th,
-    .diff-table td {
-      border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
-      padding: 8px 10px;
-      vertical-align: top;
-    }
-
-    .diff-table th {
-      background: var(--muted);
-      color: var(--muted-foreground);
-      text-align: left;
-      font-size: var(--text-xs);
-      text-transform: uppercase;
-      letter-spacing: .04em;
-    }
-
-    .diff-add {
-      background: color-mix(in srgb, var(--success) 14%, transparent);
-      color: var(--success);
-      font-weight: 750;
-    }
-
-    .diff-del {
-      background: color-mix(in srgb, var(--destructive) 12%, transparent);
-      color: var(--destructive);
-      text-decoration: line-through;
-    }
-
-    .gate {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      border: 1px dashed var(--border);
-      border-radius: var(--radius-md);
-      padding: 10px var(--space-3);
-      font-size: var(--text-base);
-      cursor: pointer;
-      user-select: none;
-      background: color-mix(in srgb, var(--muted) 45%, var(--card));
-    }
-
-    .gate input {
-      margin-top: 2px;
-      accent-color: var(--primary);
-      width: 16px;
-      height: 16px;
-      flex: none;
-    }
-
-    .gate.error {
-      border-color: var(--destructive);
-      animation: shake var(--duration-slow) var(--ease-in-out);
-    }
-
-    .audit {
-      color: var(--muted-foreground);
-      border: 1px dashed var(--border);
-      width: max-content;
-      max-width: 100%;
-      border-radius: 999px;
-      padding: 6px 10px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: var(--text-xs);
-      overflow-wrap: anywhere;
-    }
-
-    .trace-link {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      color: var(--info);
-      font-size: var(--text-sm);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      text-decoration: none;
-    }
-
-    .trace-link:hover {
-      text-decoration: underline;
-    }
-
-    .stream-caret {
-      display: inline-block;
-      width: 8px;
-      height: 1em;
-      margin-left: 3px;
-      vertical-align: -2px;
-      background: var(--color-accent);
-      animation: blink 1s steps(2) infinite;
-    }
-
-    .skeleton {
-      height: 12px;
-      border-radius: 8px;
-      background: linear-gradient(
-        90deg,
-        var(--muted),
-        color-mix(in srgb, var(--border) 55%, var(--muted)),
-        var(--muted)
-      );
-      background-size: 200% 100%;
-      animation: shimmer 1.3s linear infinite;
-    }
-
-    .spinner {
-      width: 14px;
-      height: 14px;
-      border-radius: 50%;
-      border: 2px solid currentColor;
-      border-top-color: transparent;
-      animation: spin .7s linear infinite;
-      display: inline-block;
-      flex: none;
-    }
-
-    .steps {
-      display: grid;
-      gap: 10px;
-    }
-
-    .step {
-      display: grid;
-      grid-template-columns: 14px 1fr auto;
-      gap: 10px;
-      align-items: center;
-      font-size: var(--text-base);
-    }
-
-    .step .dot {
-      width: 12px;
-      height: 12px;
-      border-radius: 50%;
-      background: var(--border);
-    }
-
-    .step[data-state="done"] .dot {
-      background: var(--success);
-    }
-
-    .step[data-state="active"] .dot {
-      background: var(--info);
-      box-shadow: 0 0 0 4px color-mix(in srgb, var(--info) 18%, transparent);
-    }
-
-    .step[data-state="waiting"] .dot {
-      background: var(--warning);
-      box-shadow: 0 0 0 4px color-mix(in srgb, var(--warning) 18%, transparent);
-    }
-
-    .step[data-state="future"] {
-      color: var(--muted-foreground);
-    }
-
-    .side-stack {
-      display: grid;
-      gap: var(--space-3);
-      align-content: start;
-      min-height: 0;
-    }
-
-    .kv {
-      display: grid;
-      grid-template-columns: 120px 1fr;
-      gap: var(--space-2);
-      font-size: var(--text-base);
-    }
-
-    .kv dt {
-      color: var(--muted-foreground);
-    }
-
-    .kv dd {
-      margin: 0;
-      overflow-wrap: anywhere;
-    }
-
-    .composer {
-      border-top: 1px solid var(--border);
-      padding: var(--space-3);
-      display: grid;
-      gap: var(--space-2);
-      background: color-mix(in srgb, var(--muted) 45%, var(--card));
-    }
-
-    .composer-row {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: var(--space-2);
-      align-items: end;
-    }
-
-    .composer-tools {
-      display: flex;
-      gap: var(--space-2);
-      flex-wrap: wrap;
-      align-items: center;
-      color: var(--muted-foreground);
-      font-size: var(--text-sm);
-    }
-
-    .switch-line {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      cursor: pointer;
-      user-select: none;
-    }
-
-    .switch-line input {
-      accent-color: var(--primary);
-      width: 16px;
-      height: 16px;
-    }
-
-    .empty-state {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      text-align: center;
-      gap: var(--space-3);
-      padding: var(--space-6) var(--space-4);
-      border: 1px dashed var(--border);
-      border-radius: var(--radius-lg);
-      background: color-mix(in srgb, var(--muted) 35%, var(--card));
-      min-height: 220px;
-    }
-
-    .empty-state-icon {
-      width: 48px;
-      height: 48px;
-      display: grid;
-      place-items: center;
-      border-radius: 999px;
-      background: var(--muted);
-      color: var(--muted-foreground);
-      font-size: 22px;
-      border: 1px solid var(--border);
-    }
-
-    .empty-state-title {
-      font-size: var(--text-lg);
-      font-weight: 800;
-    }
-
-    .empty-state-description {
-      color: var(--muted-foreground);
-      max-width: 480px;
-      font-size: var(--text-base);
-    }
-
-    .error-boundary {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      text-align: center;
-      gap: var(--space-3);
-      padding: var(--space-5) var(--space-4);
-      background: color-mix(in srgb, var(--destructive) 5%, var(--card));
-      border: 1px solid color-mix(in srgb, var(--destructive) 20%, var(--border));
-      border-radius: var(--radius-lg);
-      min-height: 220px;
-    }
-
-    .error-boundary-title {
-      color: var(--destructive);
-      font-size: var(--text-lg);
-      font-weight: 850;
-    }
-
-    .error-boundary-message {
-      color: var(--muted-foreground);
-      max-width: 560px;
-      font-size: var(--text-base);
-    }
-
-    .toast-container {
-      position: fixed;
-      right: var(--space-4);
-      bottom: var(--space-4);
-      z-index: var(--z-toast);
-      display: flex;
-      flex-direction: column;
-      gap: var(--space-2);
-      width: min(420px, calc(100vw - 32px));
-      pointer-events: none;
-    }
-
-    .toast {
-      pointer-events: auto;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-md);
-      padding: var(--space-3);
-      box-shadow: var(--shadow-lg);
-      display: flex;
-      align-items: flex-start;
-      gap: var(--space-2);
-      animation: slide-in var(--duration-slow) var(--ease-out);
-    }
-
-    .toast[data-tone="success"] {
-      border-left: 3px solid var(--success);
-    }
-
-    .toast[data-tone="warning"] {
-      border-left: 3px solid var(--warning);
-    }
-
-    .toast[data-tone="danger"] {
-      border-left: 3px solid var(--destructive);
-    }
-
-    .toast[data-tone="info"] {
-      border-left: 3px solid var(--info);
-    }
-
-    .toast-title {
-      font-weight: 800;
-      font-size: var(--text-base);
-      margin-bottom: 2px;
-    }
-
-    .toast-message {
-      color: var(--muted-foreground);
-      font-size: var(--text-sm);
-    }
-
-    .dialog-backdrop {
-      position: fixed;
-      inset: 0;
-      z-index: var(--z-modal-backdrop);
-      background: rgb(0 0 0 / .52);
-      display: grid;
-      place-items: center;
-      padding: var(--space-4);
-      animation: fade-in var(--duration-normal) var(--ease-out);
-    }
-
-    .dialog {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      padding: var(--space-4);
-      box-shadow: var(--shadow-xl);
-      width: min(560px, 100%);
-      z-index: var(--z-modal);
-      animation: scale-in var(--duration-normal) var(--ease-in-out);
-    }
-
-    .dialog-title {
-      margin: 0 0 var(--space-2);
-      font-size: var(--text-xl);
-      font-weight: 850;
-    }
-
-    .dialog-description {
-      margin: 0 0 var(--space-4);
-      color: var(--muted-foreground);
-      font-size: var(--text-base);
-    }
-
-    .dialog-actions {
-      display: flex;
-      justify-content: flex-end;
-      gap: var(--space-2);
-      flex-wrap: wrap;
-    }
-
-    .kbd {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      min-width: 22px;
-      height: 22px;
-      padding: 0 6px;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      background: var(--muted);
-      color: var(--muted-foreground);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: var(--text-xs);
-      font-weight: 750;
-      box-shadow: var(--shadow-xs);
-    }
-
-    .command-palette {
-      position: fixed;
-      left: 50%;
-      top: 14%;
-      transform: translateX(-50%);
-      z-index: var(--z-modal);
-      width: min(680px, calc(100vw - 32px));
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      box-shadow: var(--shadow-xl);
-      overflow: hidden;
-      animation: scale-in var(--duration-normal) var(--ease-out);
-    }
-
-    .command-palette-backdrop {
-      position: fixed;
-      inset: 0;
-      z-index: calc(var(--z-modal) - 1);
-      background: rgb(0 0 0 / .42);
-    }
-
-    .command-input {
-      width: 100%;
-      border: 0;
-      border-bottom: 1px solid var(--border);
-      background: transparent;
-      color: var(--foreground);
-      padding: var(--space-3);
-      font-size: var(--text-md);
-      outline: none;
-    }
-
-    .command-list {
-      max-height: 420px;
-      overflow: auto;
-      padding: var(--space-2);
-    }
-
-    .command-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: var(--space-3);
-      width: 100%;
-      text-align: left;
-      background: transparent;
-      border: 1px solid transparent;
-      border-radius: var(--radius-sm);
-      padding: var(--space-2) var(--space-3);
-      cursor: pointer;
-      color: var(--foreground);
-    }
-
-    .command-item:hover,
-    .command-item[aria-selected="true"] {
-      background: var(--accent-surface);
-      border-color: color-mix(in srgb, var(--color-accent) 20%, var(--border));
-    }
-
-    .command-item-main {
-      display: grid;
-      gap: 2px;
-      min-width: 0;
-    }
-
-    .command-item-title {
-      font-weight: 750;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .command-item-desc {
-      color: var(--muted-foreground);
-      font-size: var(--text-sm);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .progress {
-      width: 100%;
-      height: 8px;
-      background: var(--muted);
-      border-radius: 999px;
-      overflow: hidden;
-      border: 1px solid var(--border);
-    }
-
-    .progress-bar {
-      height: 100%;
-      background: var(--primary);
-      transition: width var(--duration-slow) var(--ease-in-out);
-    }
-
-    .stack {
-      display: grid;
-      gap: var(--space-3);
-    }
-
-    .row {
-      display: flex;
-      align-items: center;
-      gap: var(--space-2);
-      flex-wrap: wrap;
-    }
-
-    .muted {
-      color: var(--muted-foreground);
-    }
-
-    .small {
-      font-size: var(--text-sm);
-    }
-
-    .mono {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    }
-
-    .state-gallery {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-      gap: var(--space-3);
-    }
-
-    .split-view {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: var(--space-3);
-    }
-
-    @media (max-width: 1100px) {
-      .shell {
-        grid-template-columns: 72px minmax(0, 1fr);
-      }
-
-      .nav-label,
-      .nav-section-title,
-      .brand-full {
-        display: none;
-      }
-
-      .nav-btn {
-        justify-content: center;
-        padding: var(--space-2);
-      }
-
-      .run-layout,
-      .grid-2,
-      .split-view {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    @media (max-width: 760px) {
-      .topbar {
-        flex-wrap: wrap;
-      }
-
-      .breadcrumb {
-        order: 5;
-        width: 100%;
-      }
-
-      .main {
-        padding: var(--space-3);
-      }
-
-      .page-head {
-        display: grid;
-      }
-    }
-
-    @keyframes blink {
-      50% { opacity: 0; }
-    }
-
-    @keyframes shimmer {
-      to { background-position: -200% 0; }
-    }
-
-    @keyframes spin {
-      to { transform: rotate(360deg); }
-    }
-
-    @keyframes pulse {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: .45; transform: scale(.9); }
-    }
-
-    @keyframes shake {
-      25% { transform: translateX(-3px); }
-      75% { transform: translateX(3px); }
-    }
-
-    @keyframes fade-in {
-      from { opacity: 0; }
-      to { opacity: 1; }
-    }
-
-    @keyframes scale-in {
-      from { transform: scale(.96); opacity: 0; }
-      to { transform: scale(1); opacity: 1; }
-    }
-
-    @keyframes slide-in {
-      from { transform: translateX(24px); opacity: 0; }
-      to { transform: translateX(0); opacity: 1; }
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-      *,
-      *::before,
-      *::after {
-        animation-duration: .01ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: .01ms !important;
-      }
-    }
-
-    @media print {
-      body {
-        background: white;
-        color: black;
-      }
-
-      .topbar,
-      .sidebar,
-      .composer,
-      .toast-container,
-      .dialog-backdrop,
-      .command-palette,
-      .command-palette-backdrop,
-      .no-print {
-        display: none !important;
-      }
-
-      .app {
-        height: auto;
-        display: block;
-      }
-
-      .shell {
-        display: block;
-      }
-
-      .main {
-        padding: 0;
-        overflow: visible;
-      }
-
-      .view {
-        display: block !important;
-        page-break-after: always;
-      }
-
-      .card,
-      .dashboard-card,
-      .hitl,
-      .tool-card,
-      .table-wrap {
-        box-shadow: none;
-        border: 1px solid #ccc;
-        break-inside: avoid;
-      }
-
-      .diff-add {
-        background: #d4edda;
-        color: #155724;
-      }
-
-      .diff-del {
-        background: #f8d7da;
-        color: #721c24;
-      }
-
-      a[href]::after {
-        content: " (" attr(href) ")";
-        font-size: .8em;
-        color: #666;
-      }
-    }
-
-    @media (forced-colors: active) {
-      .badge::before,
-      .step .dot,
-      .status-dot {
-        forced-color-adjust: none;
-      }
-
-      .btn,
-      .badge,
-      .banner,
-      .card,
-      .hitl,
-      .dialog,
-      .table-wrap {
-        border: 1px solid ButtonText;
-      }
-
-      :focus-visible {
-        outline: 2px solid Highlight;
-      }
-    }
-  </style>
-</head>
-
-<body>
-  <div class="app">
-    <header class="topbar no-print">
-      <div class="brand">
-        <span class="brand-full">Фабрика </span><span class="brand-accent">агентов</span>
-      </div>
-
-      <div class="breadcrumb" id="breadcrumb">Dashboard / Сводка</div>
-
-      <div class="spacer"></div>
-
-      <div class="toolbar">
-        <button class="btn btn-outline btn-sm" id="paletteOpenBtn" title="Command palette">
-          ⌘K <span class="nav-label">Поиск</span>
-        </button>
-
-        <div class="status" id="connectionStatus" data-state="online" title="Статус подключения к AG-UI Gateway">
-          <span class="status-dot"></span>
-          <span id="connectionText">Онлайн</span>
-        </div>
-
-        <button class="btn btn-ghost btn-icon" id="themeBtn" title="Переключить тему">☾</button>
-        <button class="btn btn-ghost btn-icon" id="densityBtn" title="Переключить плотность">▦</button>
-        <button class="btn btn-ghost btn-icon no-print" id="printBtn" title="Печать отчёта">⎙</button>
-
-        <span class="badge badge-user" data-state="gold">operator · fab-accounting</span>
-      </div>
-    </header>
-
-    <div class="shell">
-      <nav class="sidebar no-print" aria-label="Основная навигация">
-        <div class="nav-section-title">Рабочее место</div>
-
-        <button class="nav-btn" data-view="dashboard" aria-current="page">
-          <span class="nav-icon">▤</span>
-          <span class="nav-label">Dashboard</span>
-        </button>
-
-        <button class="nav-btn" data-view="catalog">
-          <span class="nav-icon">▥</span>
-          <span class="nav-label">Каталог сценариев</span>
-        </button>
-
-        <button class="nav-btn" data-view="run">
-          <span class="nav-icon">▶</span>
-          <span class="nav-label">Активный ран</span>
-        </button>
-
-        <button class="nav-btn" data-view="history">
-          <span class="nav-icon">≡</span>
-          <span class="nav-label">История ранов</span>
-        </button>
-
-        <div class="nav-section-title">Сервис</div>
-
-        <button class="nav-btn" data-view="states">
-          <span class="nav-icon">◍</span>
-          <span class="nav-label">Состояния</span>
-        </button>
-
-        <button class="nav-btn" data-view="settings">
-          <span class="nav-icon">⚙</span>
-          <span class="nav-label">Настройки</span>
-        </button>
-      </nav>
-
-      <main class="main">
-        <!-- Dashboard -->
-        <section class="view active" id="view-dashboard">
-          <div class="page-head">
-            <div>
-              <h1 class="page-title">Dashboard</h1>
-              <p class="page-subtitle">Сводка смены: раны, HITL-очередь, здоровье контуров, наблюдаемость.</p>
-            </div>
-            <div class="row">
-              <button class="btn btn-secondary btn-sm" id="simulateConnBtn">Симулировать реконнект</button>
-              <button class="btn btn-primary btn-sm" data-navigate="catalog">Запустить сценарий</button>
-            </div>
-          </div>
-
-          <div class="metric-grid">
-            <div class="dashboard-card">
-              <div>
-                <div class="dashboard-card-title">Активные раны</div>
-                <div class="dashboard-card-value num">12</div>
-              </div>
-              <div class="dashboard-card-foot">
-                <span class="badge" data-state="running">running</span>
-                <span>из 28 за смену</span>
-              </div>
-            </div>
-
-            <div class="dashboard-card">
-              <div>
-                <div class="dashboard-card-title">Ожидают HITL</div>
-                <div class="dashboard-card-value num">4</div>
-              </div>
-              <div class="dashboard-card-foot">
-                <span class="badge" data-state="waiting-hitl">waiting-hitl</span>
-                <span>макс. ожидание 2ч 14м</span>
-              </div>
-            </div>
-
-            <div class="dashboard-card">
-              <div>
-                <div class="dashboard-card-title">Ошибки за смену</div>
-                <div class="dashboard-card-value num">1</div>
-              </div>
-              <div class="dashboard-card-foot">
-                <span class="badge" data-state="failed">failed</span>
-                <span>GPU timeout</span>
-              </div>
-            </div>
-
-            <div class="dashboard-card">
-              <div>
-                <div class="dashboard-card-title">Health контуров</div>
-                <div class="dashboard-card-value">OK</div>
-              </div>
-              <div class="progress" aria-label="Общее здоровье системы">
-                <div class="progress-bar" style="width: 96%"></div>
-              </div>
-            </div>
-
-            <div class="dashboard-card">
-              <div>
-                <div class="dashboard-card-title">Медиана latency</div>
-                <div class="dashboard-card-value num">2.4s</div>
-              </div>
-              <div class="dashboard-card-foot">
-                <span class="muted">AG-UI first event</span>
-              </div>
-            </div>
-
-            <div class="dashboard-card">
-              <div>
-                <div class="dashboard-card-title">Токены за сутки</div>
-                <div class="dashboard-card-value num">184k</div>
-              </div>
-              <div class="dashboard-card-foot">
-                <a class="trace-link" href="#" onclick="showToast('Langfuse', 'Переход к трейсам в production будет по trace_id.', 'info'); return false;">
-                  ↗ Langfuse
-                </a>
-              </div>
-            </div>
-          </div>
-
-          <div class="grid-2">
-            <div class="card">
-              <div class="card-header">
-                <div>
-                  <h2 class="card-title">Последние раны</h2>
-                  <p class="card-description">Реестр ранов с статусами и точками входа в ленту/HITL.</p>
-                </div>
-                <button class="btn btn-outline btn-sm" data-navigate="history">Вся история</button>
-              </div>
-
-              <div class="table-wrap">
-                <table class="table">
-                  <thead>
-                    <tr>
-                      <th>Run ID</th>
-                      <th>Сценарий</th>
-                      <th>Статус</th>
-                      <th>Оператор</th>
-                      <th>Обновлён</th>
-                      <th></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td class="num">run_8f21</td>
-                      <td>invoice-processing</td>
-                      <td><span class="badge" data-state="waiting-hitl">waiting-hitl</span></td>
-                      <td>А. Шабан</td>
-                      <td class="num">12 мин</td>
-                      <td><button class="btn btn-secondary btn-sm" data-navigate="run">Открыть</button></td>
-                    </tr>
-                    <tr>
-                      <td class="num">run_8f19</td>
-                      <td>report-consolidation</td>
-                      <td><span class="badge" data-state="running">running</span></td>
-                      <td>system</td>
-                      <td class="num">2 мин</td>
-                      <td><button class="btn btn-secondary btn-sm" data-navigate="run">Открыть</button></td>
-                    </tr>
-                    <tr>
-                      <td class="num">run_8f12</td>
-                      <td>contract-review</td>
-                      <td><span class="badge" data-state="done">done</span></td>
-                      <td>А. Шабан</td>
-                      <td class="num">1ч 04м</td>
-                      <td><button class="btn btn-secondary btn-sm" data-navigate="run">Открыть</button></td>
-                    </tr>
-                    <tr>
-                      <td class="num">run_8f09</td>
-                      <td>invoice-processing</td>
-                      <td><span class="badge" data-state="failed">failed</span></td>
-                      <td>event</td>
-                      <td class="num">3ч 18м</td>
-                      <td><button class="btn btn-secondary btn-sm" data-navigate="run">Открыть</button></td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div class="stack">
-              <div class="card">
-                <div class="card-header">
-                  <div>
-                    <h2 class="card-title">HITL-очередь</h2>
-                    <p class="card-description">Требуют решения оператора до применения side effects.</p>
-                  </div>
-                </div>
-
-                <div class="stack">
-                  <div class="task-item" data-navigate="run">
-                    <span class="badge" data-state="waiting-hitl">diff</span>
-                    <div style="min-width:0">
-                      <div style="font-weight:750">Счёт 1048576 · ООО «Ромашка»</div>
-                      <div class="muted small">3 расхождения · ожидает 12 мин</div>
-                    </div>
-                  </div>
-
-                  <div class="task-item">
-                    <span class="badge" data-state="waiting-hitl">gate</span>
-                    <div style="min-width:0">
-                      <div style="font-weight:750">Отчёт Q3 · консолидация</div>
-                      <div class="muted small">1 расхождение · ожидает 48 мин</div>
-                    </div>
-                  </div>
-
-                  <div class="task-item">
-                    <span class="badge" data-state="danger">danger</span>
-                    <div style="min-width:0">
-                      <div style="font-weight:750">Договор 44/2026 · правка суммы</div>
-                      <div class="muted small">требует двойного подтверждения</div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="card">
-                <div class="card-header">
-                  <div>
-                    <h2 class="card-title">Наблюдаемость</h2>
-                    <p class="card-description">Langfuse, SSE, воркеры, GPU endpoints.</p>
-                  </div>
-                </div>
-
-                <dl class="kv">
-                  <dt>Gateway</dt>
-                  <dd><span class="badge" data-state="done">healthy</span></dd>
-
-                  <dt>Worker pool</dt>
-                  <dd><span class="badge" data-state="done">6/6 active</span></dd>
-
-                  <dt>Redis Streams</dt>
-                  <dd><span class="badge" data-state="done">lag 0.8s</span></dd>
-
-                  <dt>GPU / LLM</dt>
-                  <dd><span class="badge" data-state="done">mTLS OK</span></dd>
-
-                  <dt>OCR</dt>
-                  <dd><span class="badge" data-state="warning">queue 2</span></dd>
-
-                  <dt>Langfuse</dt>
-                  <dd><a class="trace-link" href="#" onclick="showToast('Langfuse', 'OTel ingest работает, trace_id доступен из рана.', 'success'); return false;">↗ traces</a></dd>
-                </dl>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- Catalog -->
-        <section class="view" id="view-catalog">
-          <div class="page-head">
-            <div>
-              <h1 class="page-title">Каталог сценариев</h1>
-              <p class="page-subtitle">Видимость ограничена AD-группами. Запуск проверяется на воркере, UI — только UX-фильтр.</p>
-            </div>
-            <div class="row">
-              <input class="input" placeholder="Поиск по сценариям..." style="width: 260px" />
-              <select class="select" style="width: 180px">
-                <option>Все статусы</option>
-                <option>active</option>
-                <option>deprecated</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="catalog-grid">
-            <article class="scenario-card">
-              <div class="scenario-top">
-                <div>
-                  <h2 class="scenario-name">invoice-processing</h2>
-                  <p class="scenario-desc">Обработка входящего счёта: OCR, извлечение, детерминированный расчёт итогов, HITL diff, проводка в АРМ.</p>
-                </div>
-                <span class="badge" data-state="done">active</span>
-              </div>
-
-              <div class="scenario-meta">
-                <span class="badge" data-state="gold">v2.1.0</span>
-                <span class="badge" data-state="muted">fab-accounting</span>
-                <span class="badge" data-state="running">HITL required</span>
-              </div>
-
-              <div class="row small muted">
-                <span>GPU: LLM + OCR</span>
-                <span>Corp: VM4 read + ARM write</span>
-                <span>SLA: 60 min</span>
-              </div>
-
-              <div class="scenario-actions">
-                <button class="btn btn-primary" data-navigate="run">Запустить</button>
-                <button class="btn btn-outline" onclick="showToast('Dry-run', 'Режим dry-run: side effects не применяются, показывается план исполнения.', 'info')">Dry-run</button>
-                <button class="btn btn-ghost" onclick="showToast('Манифест', 'scenarios.json → invoice-processing@2.1.0, digest зафиксирован.', 'info')">Манифест</button>
-              </div>
-            </article>
-
-            <article class="scenario-card">
-              <div class="scenario-top">
-                <div>
-                  <h2 class="scenario-name">report-consolidation</h2>
-                  <p class="scenario-desc">Сборка управленческого отчёта из нескольких источников, нормализация метрик, проверка человеком перед публикацией.</p>
-                </div>
-                <span class="badge" data-state="done">active</span>
-              </div>
-
-              <div class="scenario-meta">
-                <span class="badge" data-state="gold">v1.7.2</span>
-                <span class="badge" data-state="muted">fab-analytics</span>
-                <span class="badge" data-state="waiting-hitl">review</span>
-              </div>
-
-              <div class="row small muted">
-                <span>GPU: LLM</span>
-                <span>Corp: VM4 read</span>
-                <span>Schedule: daily 08:00</span>
-              </div>
-
-              <div class="scenario-actions">
-                <button class="btn btn-primary" data-navigate="run">Запустить</button>
-                <button class="btn btn-outline">История</button>
-              </div>
-            </article>
-
-            <article class="scenario-card" style="opacity:.82">
-              <div class="scenario-top">
-                <div>
-                  <h2 class="scenario-name">contract-review</h2>
-                  <p class="scenario-desc">Первичная проверка договора: извлечение условий, сравнение с шаблоном, список рисков. Устаревает в пользу legal-risk-scoring.</p>
-                </div>
-                <span class="badge" data-state="deprecated">deprecated</span>
-              </div>
-
-              <div class="scenario-meta">
-                <span class="badge" data-state="muted">v0.9.4</span>
-                <span class="badge" data-state="muted">fab-legal</span>
-                <span class="badge" data-state="danger">superseded</span>
-              </div>
-
-              <div class="scenario-actions">
-                <button class="btn btn-secondary" disabled>Запуск запрещён</button>
-                <button class="btn btn-outline">Открыть замену</button>
-              </div>
-            </article>
-
-            <article class="scenario-card">
-              <div class="scenario-top">
-                <div>
-                  <h2 class="scenario-name">document-intake-router</h2>
-                  <p class="scenario-desc">Маршрутизация входящих документов по типу: счёт, акт, договор, служебная записка. Использует классификатор и allowed_set.</p>
-                </div>
-                <span class="badge" data-state="done">active</span>
-              </div>
-
-              <div class="scenario-meta">
-                <span class="badge" data-state="gold">v3.0.1</span>
-                <span class="badge" data-state="muted">fab-docs</span>
-                <span class="badge" data-state="running">router</span>
-              </div>
-
-              <div class="scenario-actions">
-                <button class="btn btn-primary" data-navigate="run">Запустить</button>
-                <button class="btn btn-outline">Эталоны выбора</button>
-              </div>
-            </article>
-          </div>
-        </section>
-
-        <!-- Run -->
-        <section class="view" id="view-run">
-          <div class="page-head">
-            <div>
-              <h1 class="page-title">Ран run_8f21</h1>
-              <p class="page-subtitle">invoice-processing@2.1.0 · digest 7d91... · оператор А. Шабан · thread invoice-1048576</p>
-            </div>
-            <div class="row">
-              <span class="badge" id="runStatusBadge" data-state="waiting-hitl">waiting-hitl</span>
-              <button class="btn btn-outline btn-sm" onclick="showToast('Отмена рана', 'Требуется подтверждение. Side effects не будут применены.', 'warning')">Отменить</button>
-              <button class="btn btn-secondary btn-sm" onclick="showToast('Клонировать ран', 'Новый ран с теми же входами и возможностью изменить параметры.', 'info')">Клонировать</button>
-            </div>
-          </div>
-
-          <div class="banner hidden" id="reconnectBanner" data-tone="warning">
-            <span class="spinner"></span>
-            <div>
-              <strong>Соединение с Gateway потеряно.</strong> Идёт реконнект по Last-Event-ID. События буферизуются в Redis Streams, чекпоинты сохраняются в PostgreSQL.
-            </div>
-          </div>
-
-          <div class="banner hidden" id="offlineAliveBanner" data-tone="info">
-            <div>
-              <strong>Вкладка была закрыта, но ран продолжается на бэкенде.</strong> При возврате UI восстановил ленту из снапшота чекпоинта и живого хвоста без дублей.
-            </div>
-          </div>
-
-          <div class="banner hidden" id="dryRunBanner" data-tone="info">
-            <div>
-              <strong>Dry-run активен.</strong> Граф исполняется без побочных эффектов: корпоративные записи, отправка документов и проведение в АРМ не выполняются.
-            </div>
-          </div>
-
-          <div class="run-layout">
-            <div class="feed">
-              <div class="feed-head">
-                <div class="feed-title">
-                  <strong>Лента выполнения</strong>
-                  <span class="muted small">AG-UI events → UI states</span>
-                </div>
-                <div class="row">
-                  <button class="btn btn-ghost btn-sm" onclick="showToast('Стрим', 'Автопрокрутка включена. В production будет настройка оператора.', 'info')">Автопрокрутка</button>
-                  <button class="btn btn-ghost btn-sm" onclick="showToast('Reasoning', 'Блок размышлений скрыт/показан согласно настройке.', 'info')">Reasoning</button>
-                </div>
-              </div>
-
-              <div class="feed-scroll" id="feedScroll">
-                <div class="msg user">
-                  <div class="msg-meta"><span>Оператор</span><span class="num">10:42:18</span></div>
-                  <div class="msg-bubble markdown-body-clean">
-                    Обработай входящий счёт <strong>1048576</strong> от ООО «Ромашка». Проверь итоги и подготовь к проводке.
-                  </div>
-                </div>
-
-                <div class="msg agent">
-                  <div class="msg-meta"><span>Router</span><span class="badge" data-state="done">STEP_FINISHED</span><span class="num">10:42:19</span></div>
-                  <div class="thought">
-                    Выбран сценарий invoice-processing@2.1.0. Доступ подтверждён группой fab-accounting. Контекст модели собран по allowlist: только разрешённые алгоритмы и инструменты.
-                  </div>
-                </div>
-
-                <div class="tool-card">
-                  <div class="tool-head">
-                    <span>tool: ocr.paddle.batch@1.2.0</span>
-                    <span class="badge" data-state="done">tool-done</span>
-                  </div>
-                  <div class="tool-body">
-pages: 2
-layoutParsingResults: 2
-confidence: 0.981
-artifacts: s3://factory/run_8f21/source.pdf
-trace_id: langfuse://trace/run_8f21_ocr
-                  </div>
-                </div>
-
-                <div class="msg agent">
-                  <div class="msg-meta"><span>Extract LLM</span><span class="badge" data-state="running">streaming</span><span class="num">10:42:31</span></div>
-                  <div class="msg-bubble markdown-body-clean">
-                    Извлёк реквизиты счёта. Ниже — сравнение с источником и детерминированный расчёт итогов.<span class="stream-caret"></span>
-                  </div>
-                </div>
-
-                <div class="tool-card">
-                  <div class="tool-head">
-                    <span>algorithm: finance.invoice.totals@1.3.0</span>
-                    <span class="badge" data-state="done">sandbox · pure</span>
-                  </div>
-                  <div class="tool-body">
-execution: sandbox / runsc / --network none
-input_hash: sha256:3fa4...
-output: {
-  "subtotal": 120000.00,
-  "vat": 20000.00,
-  "total": 140000.00,
-  "currency": "RUB",
-  "rounding": "half-up"
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Фабрика агентов — Операционная панель (Preview v0.3)</title>
+<style>
+:root{
+  color-scheme:light;
+  --bg:#f6f6f6;--surface:#ffffff;--tertiary:#eaeaea;--text:#202020;--text2:#5b5b66;
+  --border:#cccccc;--accent:#7a6748;--accent-h:#6b5a40;--gold:#c9a674;
+  --success:#4a6b4a;--warning:#96551d;--danger:#8a3a3a;--info:#35688a;
+  --primary-fg:#ffffff;--ring:#7a6748;
+  --r-sm:8px;--r-md:12px;--r-lg:16px;
+  --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;
+  --shadow:0 8px 24px rgb(0 0 0 / .12);
+  --ease:cubic-bezier(.4,0,.2,1);
 }
-                  </div>
-                </div>
-
-                <div class="hitl" id="hitlForm" data-state="pending">
-                  <div class="hitl-head">
-                    <div>
-                      <h3 style="margin:0 0 4px">HITL · a2ui/diff</h3>
-                      <div class="muted small">Утверждение требуется перед side-effect нодой arm.create_document@2.0.0.</div>
-                    </div>
-                    <span class="badge" id="hitlBadge" data-state="waiting-hitl">pending</span>
-                  </div>
-
-                  <div class="table-wrap">
-                    <table class="diff-table">
-                      <thead>
-                        <tr>
-                          <th>Поле</th>
-                          <th>Источник</th>
-                          <th>Извлечено агентом</th>
-                          <th>Статус</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr>
-                          <td>Номер счёта</td>
-                          <td class="num">1048576</td>
-                          <td class="num">1048576</td>
-                          <td><span class="badge" data-state="done">match</span></td>
-                        </tr>
-                        <tr>
-                          <td>Поставщик</td>
-                          <td>ООО «Ромашка»</td>
-                          <td>ООО «Ромашка»</td>
-                          <td><span class="badge" data-state="done">match</span></td>
-                        </tr>
-                        <tr>
-                          <td>Сумма без НДС</td>
-                          <td class="num">120 000,00 ₽</td>
-                          <td class="num diff-add">120 000,00 ₽</td>
-                          <td><span class="badge" data-state="done">calculated</span></td>
-                        </tr>
-                        <tr>
-                          <td>НДС</td>
-                          <td class="num">20 000,00 ₽</td>
-                          <td class="num diff-del">21 600,00 ₽</td>
-                          <td><span class="badge" data-state="danger">mismatch</span></td>
-                        </tr>
-                        <tr>
-                          <td>Итого</td>
-                          <td class="num">140 000,00 ₽</td>
-                          <td class="num diff-add">140 000,00 ₽</td>
-                          <td><span class="badge" data-state="warning">corrected</span></td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-
-                  <label class="gate" id="gateLabel">
-                    <input type="checkbox" id="gateCheckbox" />
-                    <span>
-                      Подтверждаю, что расхождения проверены. Утверждение создаст ровно один эффект в АРМ благодаря idempotency-key.
-                    </span>
-                  </label>
-
-                  <div class="row" style="justify-content: space-between;">
-                    <div class="row">
-                      <button class="btn btn-primary" id="approveBtn">Утвердить и провести</button>
-                      <button class="btn btn-danger" id="rejectBtn">Отклонить</button>
-                    </div>
-                    <a class="trace-link" href="#" onclick="showToast('Langfuse', 'trace_id: run_8f21 · спаны: router, ocr, extract, totals, hitl.', 'info'); return false;">
-                      ↗ Открыть трейс
-                    </a>
-                  </div>
-
-                  <div class="audit" id="auditLine">
-                    audit: ожидается решение оператора · hitl_node=approve · idempotency_key=9f8c...
-                  </div>
-                </div>
-
-                <div class="msg agent">
-                  <div class="msg-meta"><span>System</span><span class="num">10:43:02</span></div>
-                  <div class="thought">
-                    Следующая нода <span class="mono">post</span> имеет class: side-effect и недоступна без утверждения HITL. После подтверждения воркер выполнит операцию в АРМ по mTLS.
-                  </div>
-                </div>
-              </div>
-
-              <div class="composer no-print">
-                <div class="composer-row">
-                  <textarea class="input" placeholder="Добавьте комментарий к рану или уточнение для оператора..."></textarea>
-                  <button class="btn btn-primary" onclick="showToast('Комментарий', 'Событие добавлено в ленту. В production будет AG-UI message event.', 'success')">Отправить</button>
-                </div>
-
-                <div class="composer-tools">
-                  <label class="switch-line">
-                    <input type="checkbox" id="dryRunToggle" />
-                    <span>Dry-run</span>
-                  </label>
-
-                  <span class="muted">|</span>
-                  <span>Enter — отправить, Shift+Enter — перенос</span>
-
-                  <span class="spacer"></span>
-                  <span class="kbd">Ctrl</span><span class="kbd">K</span>
-                </div>
-              </div>
-            </div>
-
-            <aside class="side-stack">
-              <div class="card">
-                <div class="card-header">
-                  <div>
-                    <h2 class="card-title">Шаги графа</h2>
-                    <p class="card-description">Манифест ⇄ LangGraph ⇄ AG-UI events.</p>
-                  </div>
-                </div>
-
-                <div class="steps">
-                  <div class="step" data-state="done">
-                    <span class="dot"></span>
-                    <span>router</span>
-                    <span class="badge" data-state="done">done</span>
-                  </div>
-                  <div class="step" data-state="done">
-                    <span class="dot"></span>
-                    <span>ocr</span>
-                    <span class="badge" data-state="done">done</span>
-                  </div>
-                  <div class="step" data-state="done">
-                    <span class="dot"></span>
-                    <span>extract</span>
-                    <span class="badge" data-state="done">done</span>
-                  </div>
-                  <div class="step" data-state="done">
-                    <span class="dot"></span>
-                    <span>totals</span>
-                    <span class="badge" data-state="done">sandbox</span>
-                  </div>
-                  <div class="step" data-state="waiting">
-                    <span class="dot"></span>
-                    <span>approve</span>
-                    <span class="badge" data-state="waiting-hitl">HITL</span>
-                  </div>
-                  <div class="step" data-state="future">
-                    <span class="dot"></span>
-                    <span>post</span>
-                    <span class="badge" data-state="muted">side-effect</span>
-                  </div>
-                </div>
-              </div>
-
-              <div class="card">
-                <div class="card-header">
-                  <div>
-                    <h2 class="card-title">Контекст рана</h2>
-                    <p class="card-description">Аудит, версии, доступы, идемпотентность.</p>
-                  </div>
-                </div>
-
-                <dl class="kv">
-                  <dt>Scenario</dt>
-                  <dd class="mono">invoice-processing@2.1.0</dd>
-
-                  <dt>Digest</dt>
-                  <dd class="mono num">sha256:7d91c4...</dd>
-
-                  <dt>Thread</dt>
-                  <dd class="mono">invoice-1048576</dd>
-
-                  <dt>Principal</dt>
-                  <dd>А. Шабан · fab-accounting</dd>
-
-                  <dt>Access</dt>
-                  <dd><span class="badge" data-state="done">allow</span></dd>
-
-                  <dt>Idempotency</dt>
-                  <dd class="mono num">9f8c21ae...</dd>
-
-                  <dt>Checkpoint</dt>
-                  <dd><span class="badge" data-state="done">PG saved</span></dd>
-
-                  <dt>Stream buffer</dt>
-                  <dd><span class="badge" data-state="done">Redis XADD ok</span></dd>
-                </dl>
-              </div>
-
-              <div class="card">
-                <div class="card-header">
-                  <div>
-                    <h2 class="card-title">Источники и артефакты</h2>
-                    <p class="card-description">Файлы, корп. данные, следы доступа.</p>
-                  </div>
-                </div>
-
-                <div class="stack">
-                  <div class="row" style="justify-content: space-between;">
-                    <span class="mono small">source.pdf</span>
-                    <span class="badge" data-state="muted">S3</span>
-                  </div>
-                  <div class="row" style="justify-content: space-between;">
-                    <span class="mono small">extract.json</span>
-                    <span class="badge" data-state="done">validated</span>
-                  </div>
-                  <div class="row" style="justify-content: space-between;">
-                    <span class="mono small">totals.out.json</span>
-                    <span class="badge" data-state="done">schema ok</span>
-                  </div>
-                  <div class="row" style="justify-content: space-between;">
-                    <span class="mono small">VM4 master data</span>
-                    <span class="badge" data-state="gold">mTLS read</span>
-                  </div>
-                </div>
-              </div>
-            </aside>
-          </div>
-        </section>
-
-        <!-- History -->
-        <section class="view" id="view-history">
-          <div class="page-head">
-            <div>
-              <h1 class="page-title">История ранов</h1>
-              <p class="page-subtitle">Реестр в PostgreSQL ВМ №2. Фильтрация, экспорт, возврат к паузам и трейсам.</p>
-            </div>
-            <div class="row">
-              <button class="btn btn-outline btn-sm" onclick="showToast('Экспорт', 'CSV/JSON экспорт будет формироваться на бэкенде с правами пользователя.', 'info')">Экспорт CSV</button>
-              <button class="btn btn-secondary btn-sm" onclick="showToast('Фильтр', 'Сохранённое представление: «Мои HITL за смену».', 'success')">Сохранить фильтр</button>
-            </div>
-          </div>
-
-          <div class="filters">
-            <input class="input" placeholder="Поиск по run_id, thread, сценарию" style="flex:1; min-width: 240px" />
-            <select class="select" style="width: 180px">
-              <option>Все статусы</option>
-              <option>waiting-hitl</option>
-              <option>done</option>
-              <option>failed</option>
-              <option>cancelled</option>
-            </select>
-            <select class="select" style="width: 180px">
-              <option>За сегодня</option>
-              <option>За смену</option>
-              <option>За 7 дней</option>
-            </select>
-          </div>
-
-          <div class="table-wrap">
-            <table class="table">
-              <thead>
-                <tr>
-                  <th>Run ID</th>
-                  <th>Сценарий</th>
-                  <th>Версия</th>
-                  <th>Статус</th>
-                  <th>Оператор</th>
-                  <th>Длительность</th>
-                  <th>Трейс</th>
-                  <th>Действия</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td class="num">run_8f21</td>
-                  <td>invoice-processing</td>
-                  <td class="num">2.1.0</td>
-                  <td><span class="badge" data-state="waiting-hitl">waiting-hitl</span></td>
-                  <td>А. Шабан</td>
-                  <td class="num">00:12:44</td>
-                  <td><a class="trace-link" href="#">↗</a></td>
-                  <td><button class="btn btn-secondary btn-sm" data-navigate="run">Открыть</button></td>
-                </tr>
-                <tr>
-                  <td class="num">run_8f19</td>
-                  <td>report-consolidation</td>
-                  <td class="num">1.7.2</td>
-                  <td><span class="badge" data-state="running">running</span></td>
-                  <td>schedule</td>
-                  <td class="num">00:02:10</td>
-                  <td><a class="trace-link" href="#">↗</a></td>
-                  <td><button class="btn btn-secondary btn-sm" data-navigate="run">Открыть</button></td>
-                </tr>
-                <tr>
-                  <td class="num">run_8f18</td>
-                  <td>document-intake-router</td>
-                  <td class="num">3.0.1</td>
-                  <td><span class="badge" data-state="offline-alive">offline-alive</span></td>
-                  <td>event</td>
-                  <td class="num">00:08:02</td>
-                  <td><a class="trace-link" href="#">↗</a></td>
-                  <td><button class="btn btn-secondary btn-sm" data-navigate="run">Вернуться</button></td>
-                </tr>
-                <tr>
-                  <td class="num">run_8f12</td>
-                  <td>contract-review</td>
-                  <td class="num">0.9.4</td>
-                  <td><span class="badge" data-state="done">done</span></td>
-                  <td>А. Шабан</td>
-                  <td class="num">01:04:18</td>
-                  <td><a class="trace-link" href="#">↗</a></td>
-                  <td><button class="btn btn-outline btn-sm">Отчёт</button></td>
-                </tr>
-                <tr>
-                  <td class="num">run_8f09</td>
-                  <td>invoice-processing</td>
-                  <td class="num">2.1.0</td>
-                  <td><span class="badge" data-state="failed">failed</span></td>
-                  <td>event</td>
-                  <td class="num">00:01:39</td>
-                  <td><a class="trace-link" href="#">↗</a></td>
-                  <td><button class="btn btn-danger btn-sm">Повторить</button></td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <!-- States -->
-        <section class="view" id="view-states">
-          <div class="page-head">
-            <div>
-              <h1 class="page-title">Состояния интерфейса</h1>
-              <p class="page-subtitle">Первоклассные объекты панели: оператор всегда понимает, что происходит с соединением, раном, формой и данными.</p>
-            </div>
-            <div class="row">
-              <button class="btn btn-outline btn-sm" onclick="showToast('Toast demo', 'Уведомление появилось в правом нижнем углу.', 'info')">Показать toast</button>
-              <button class="btn btn-outline btn-sm" onclick="openDialog('Деструктивное действие', 'Отмена рана остановит граф. Уже применённые side effects не откатываются автоматически.', 'danger')">Открыть dialog</button>
-            </div>
-          </div>
-
-          <div class="state-gallery">
-            <div class="card">
-              <h2 class="card-title">Reconnecting</h2>
-              <p class="card-description">SSE потерян, идёт восстановление по Last-Event-ID.</p>
-              <div class="banner" data-tone="warning">
-                <span class="spinner"></span>
-                <div><strong>Реконнект.</strong> Буферизуем события, не теряем HITL-контекст.</div>
-              </div>
-            </div>
-
-            <div class="card">
-              <h2 class="card-title">Offline-alive</h2>
-              <p class="card-description">Вкладка была неактивна, ран живёт на бэкенде.</p>
-              <div class="banner" data-tone="info">
-                <div><strong>Ран продолжался без вкладки.</strong> Восстановлено из чекпоинта и Streams.</div>
-              </div>
-              <div class="row" style="margin-top: var(--space-3)">
-                <span class="badge" data-state="offline-alive">offline-alive</span>
-                <span class="badge" data-state="done">checkpoint restored</span>
-              </div>
-            </div>
-
-            <div class="card">
-              <h2 class="card-title">Empty state</h2>
-              <p class="card-description">Нет доступных сценариев или история пуста.</p>
-              <div class="empty-state">
-                <div class="empty-state-icon">∅</div>
-                <div class="empty-state-title">Сценарии не найдены</div>
-                <div class="empty-state-description">
-                  У вашего профиля нет AD-групп для отображения каталога. Обратитесь к администратору Keycloak/LDAP.
-                </div>
-                <button class="btn btn-outline btn-sm" onclick="showToast('Доступ', 'Администрирование доступов только в AD/Keycloak.', 'warning')">Скопировать request</button>
-              </div>
-            </div>
-
-            <div class="card">
-              <h2 class="card-title">Error boundary</h2>
-              <p class="card-description">Локальный сбой UI без потери бэкенд-рана.</p>
-              <div class="error-boundary">
-                <div class="error-boundary-title">Не удалось отрисовать компонент HITL</div>
-                <div class="error-boundary-message">
-                  Ран продолжает исполняться. Отправьте diagnostic snapshot в Sentry и попробуйте восстановить ленту.
-                </div>
-                <div class="row">
-                  <button class="btn btn-primary btn-sm" onclick="showToast('Sentry', 'Diagnostic snapshot отправлен: run_id, trace_id, last AG-UI event.', 'success')">Отправить diagnostic</button>
-                  <button class="btn btn-outline btn-sm">Перезагрузить панель</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="card">
-              <h2 class="card-title">Loading / skeleton</h2>
-              <p class="card-description">Первичная загрузка каталога или истории.</p>
-              <div class="stack">
-                <div class="skeleton" style="width: 70%"></div>
-                <div class="skeleton" style="width: 100%"></div>
-                <div class="skeleton" style="width: 92%"></div>
-                <div class="skeleton" style="width: 64%"></div>
-              </div>
-            </div>
-
-            <div class="card">
-              <h2 class="card-title">HITL danger</h2>
-              <p class="card-description">Форма содержит критичные расхождения или destructive hint.</p>
-              <div class="banner" data-tone="danger">
-                <div><strong>Внимание:</strong> операция изменяет документ в АРМ. Требуется явное подтверждение и idempotency-key.</div>
-              </div>
-              <div class="row" style="margin-top: var(--space-3)">
-                <span class="badge" data-state="danger">destructiveHint</span>
-                <span class="badge" data-state="gold">idempotentHint</span>
-              </div>
-            </div>
-
-            <div class="card">
-              <h2 class="card-title">Dry-run</h2>
-              <p class="card-description">План исполнения без побочных эффектов.</p>
-              <div class="banner" data-tone="info">
-                <div><strong>Dry-run:</strong> ocr → extract → totals → hitl. Нода post будет пропущена.</div>
-              </div>
-              <div class="progress" style="margin-top: var(--space-3)">
-                <div class="progress-bar" style="width: 78%"></div>
-              </div>
-            </div>
-
-            <div class="card">
-              <h2 class="card-title">Deprecated scenario</h2>
-              <p class="card-description">Сценарий помечен lifecycle: deprecated, запуск ограничен.</p>
-              <div class="row">
-                <span class="badge" data-state="deprecated">deprecated</span>
-                <span class="badge" data-state="muted">supersedes: legal-risk-scoring@1.0.0</span>
-              </div>
-              <p class="card-description" style="margin-top: var(--space-3)">
-                Отображается в истории, но не доступен для новых запусков без явного административного решения.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        <!-- Settings -->
-        <section class="view" id="view-settings">
-          <div class="page-head">
-            <div>
-              <h1 class="page-title">Настройки оператора</h1>
-              <p class="page-subtitle">Тема, плотность, отображение reasoning, автопрокрутка, локаль. Без влияния на безопасность и доступы.</p>
-            </div>
-          </div>
-
-          <div class="grid-2">
-            <div class="card">
-              <h2 class="card-title">Внешний вид</h2>
-              <div class="stack" style="margin-top: var(--space-3)">
-                <label class="field">
-                  <span class="label">Тема</span>
-                  <select class="select" id="themeSelect">
-                    <option value="light">Светлая</option>
-                    <option value="dark">Тёмная</option>
-                  </select>
-                </label>
-
-                <label class="field">
-                  <span class="label">Плотность</span>
-                  <select class="select" id="densitySelect">
-                    <option value="comfort">Comfort</option>
-                    <option value="compact">Compact</option>
-                  </select>
-                </label>
-
-                <label class="switch-line">
-                  <input type="checkbox" checked />
-                  <span>Показывать reasoning по умолчанию</span>
-                </label>
-
-                <label class="switch-line">
-                  <input type="checkbox" checked />
-                  <span>Автопрокрутка ленты при стриминге</span>
-                </label>
-
-                <label class="switch-line">
-                  <input type="checkbox" />
-                  <span>Уменьшить движение</span>
-                </label>
-              </div>
-            </div>
-
-            <div class="card">
-              <h2 class="card-title">Данные и локаль</h2>
-              <div class="stack" style="margin-top: var(--space-3)">
-                <label class="field">
-                  <span class="label">Язык интерфейса</span>
-                  <select class="select">
-                    <option>Русский (ru-RU)</option>
-                    <option>English (en-US)</option>
-                  </select>
-                </label>
-
-                <label class="field">
-                  <span class="label">Формат чисел</span>
-                  <select class="select">
-                    <option>120 000,00 ₽</option>
-                    <option>120000.00 RUB</option>
-                  </select>
-                </label>
-
-                <label class="field">
-                  <span class="label">Часовой пояс</span>
-                  <select class="select">
-                    <option>Europe/Moscow</option>
-                    <option>UTC</option>
-                  </select>
-                </label>
-
-                <div class="banner" data-tone="info">
-                  <div>
-                    Локаль UI согласуется с <span class="mono">io.locale</span> манифестов. Финансовые значения всегда показываются с единицами и точностью из контракта алгоритма.
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-      </main>
-    </div>
+html.dark{
+  color-scheme:dark;
+  --bg:#0f0e0d;--surface:#1a1816;--tertiary:#252220;--text:#f0ece6;--text2:#a09688;
+  --border:#3d352d;--accent:#b08d57;--accent-h:#c9a674;--gold:#8a6d3d;
+  --success:#86c07a;--warning:#e0a33e;--danger:#e07a6a;--info:#7cc0e8;
+  --primary-fg:#171310;--ring:#b08d57;
+  --shadow:0 12px 32px rgb(0 0 0 / .45);
+}
+body[data-density="compact"]{--s1:3px;--s2:6px;--s3:8px;--s4:10px;--s5:14px;--r-md:10px;--r-lg:12px}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  background:var(--bg);color:var(--text);
+  font-family:ui-sans-serif,system-ui,"Segoe UI",Roboto,sans-serif;
+  font-size:13.5px;line-height:1.5;-webkit-font-smoothing:antialiased;overflow:hidden;
+}
+body::before{
+  content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+  background:
+    radial-gradient(900px 500px at 88% -8%, color-mix(in srgb,var(--accent) 16%,transparent), transparent 60%),
+    radial-gradient(700px 480px at -6% 108%, color-mix(in srgb,var(--info) 12%,transparent), transparent 60%);
+}
+body[data-reduce-motion="true"] *,body[data-reduce-motion="true"] *::before,body[data-reduce-motion="true"] *::after{
+  animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;
+}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px;border-radius:6px}
+::selection{background:color-mix(in srgb,var(--accent) 32%,transparent)}
+*{scrollbar-width:thin;scrollbar-color:var(--accent) transparent}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--accent) 55%,var(--border));border-radius:999px;border:2px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-thumb:hover{background:var(--accent);background-clip:content-box}
+a{color:var(--accent)}
+.num{font-variant-numeric:tabular-nums;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.skip{position:absolute;left:-999px;top:0;z-index:99;background:var(--accent);color:var(--primary-fg);padding:8px 14px;border-radius:0 0 8px 0}
+.skip:focus{left:0}
+.app{position:relative;z-index:1;display:grid;grid-template-rows:auto 1fr;height:100vh}
+.topbar{display:flex;align-items:center;gap:var(--s3);padding:10px var(--s4);background:color-mix(in srgb,var(--surface) 88%,transparent);border-bottom:1px solid var(--border);backdrop-filter:blur(8px)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:.01em}
+.brand .mark{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:linear-gradient(135deg,var(--accent),var(--gold));color:var(--primary-fg);font-size:15px;box-shadow:var(--shadow)}
+.brand small{display:block;font-weight:600;color:var(--text2);font-size:11px}
+.grow{flex:1}
+.conn{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--text2);border:1px solid var(--border);border-radius:999px;padding:4px 11px;background:var(--surface)}
+.conn .dot{width:8px;height:8px;border-radius:50%;background:var(--success);box-shadow:0 0 0 3px color-mix(in srgb,var(--success) 22%,transparent)}
+.conn[data-state="reconnecting"] .dot{background:var(--warning);box-shadow:0 0 0 3px color-mix(in srgb,var(--warning) 22%,transparent);animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.4}}
+.iconbtn{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:9px;border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer;font-size:15px;transition:background .15s var(--ease),border-color .15s}
+.iconbtn:hover{background:var(--tertiary);border-color:var(--accent)}
+.iconbtn[aria-pressed="true"]{background:color-mix(in srgb,var(--accent) 16%,var(--surface));border-color:var(--accent);color:var(--accent)}
+.user{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text2);border:1px solid var(--border);border-radius:999px;padding:4px 12px;background:var(--surface)}
+.user b{color:var(--text)}
+.avatar{width:24px;height:24px;border-radius:50%;background:linear-gradient(135deg,var(--info),var(--accent));display:grid;place-items:center;color:#fff;font-size:11px;font-weight:700}
+.shell{display:grid;grid-template-columns:236px 1fr;min-height:0}
+.nav{border-right:1px solid var(--border);padding:var(--s3);overflow-y:auto;background:color-mix(in srgb,var(--surface) 55%,transparent)}
+.nav .label{font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--text2);margin:var(--s3) var(--s2) var(--s2)}
+.nav button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:1px solid transparent;background:none;color:var(--text);padding:9px 11px;border-radius:var(--r-md);cursor:pointer;font-size:13px;font-weight:600;transition:background .15s,border-color .15s}
+.nav button:hover{background:var(--tertiary)}
+.nav button[aria-current="true"]{background:color-mix(in srgb,var(--accent) 14%,var(--surface));border-color:color-mix(in srgb,var(--accent) 40%,var(--border));color:var(--accent)}
+.nav button .ic{width:18px;text-align:center}
+.nav .pill{margin-left:auto;font-size:10px;font-weight:700;border-radius:999px;padding:1px 7px;background:color-mix(in srgb,var(--warning) 18%,transparent);color:var(--warning)}
+.nav .note{margin-top:var(--s4);font-size:11px;color:var(--text2);border:1px dashed var(--border);border-radius:var(--r-md);padding:10px}
+.main{overflow-y:auto;padding:var(--s4) var(--s5);min-height:0}
+.view{display:none;animation:fade .3s var(--ease)}
+.view.active{display:block}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.head{display:flex;align-items:flex-start;gap:var(--s3);margin-bottom:var(--s4);flex-wrap:wrap}
+.head h1{font-size:21px;font-weight:800}
+.head p{color:var(--text2);font-size:12.5px;max-width:640px}
+.toolbar{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}
+.btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--border);background:var(--surface);color:var(--text);padding:8px 14px;border-radius:var(--r-md);cursor:pointer;font-size:12.5px;font-weight:700;transition:background .15s,border-color .15s,transform .1s}
+.btn:hover{background:var(--tertiary);border-color:var(--accent)}
+.btn:active{transform:translateY(1px)}
+.btn.primary{background:linear-gradient(135deg,var(--accent),var(--accent-h));border-color:var(--accent);color:var(--primary-fg)}
+.btn.primary:hover{filter:brightness(1.06)}
+.btn.danger{background:color-mix(in srgb,var(--danger) 14%,var(--surface));border-color:color-mix(in srgb,var(--danger) 45%,var(--border));color:var(--danger)}
+.btn.ghost{background:none}
+.btn[disabled]{opacity:.5;pointer-events:none}
+.btn.sm{padding:5px 10px;font-size:11.5px}
+.badge{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700;white-space:nowrap}
+.badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.badge[data-state="running"]{color:var(--info);background:color-mix(in srgb,var(--info) 12%,transparent);border-color:color-mix(in srgb,var(--info) 35%,transparent)}
+.badge[data-state="waiting-hitl"],.badge[data-state="waiting"]{color:var(--warning);background:color-mix(in srgb,var(--warning) 12%,transparent);border-color:color-mix(in srgb,var(--warning) 38%,transparent)}
+.badge[data-state="done"],.badge[data-state="approved"],.badge[data-state="success"]{color:var(--success);background:color-mix(in srgb,var(--success) 12%,transparent);border-color:color-mix(in srgb,var(--success) 35%,transparent)}
+.badge[data-state="failed"],.badge[data-state="rejected"],.badge[data-state="danger"],.badge[data-state="error"]{color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,transparent);border-color:color-mix(in srgb,var(--danger) 38%,transparent)}
+.badge[data-state="queued"],.badge[data-state="deprecated"],.badge[data-state="cancelled"],.badge[data-state="muted"]{color:var(--text2);background:var(--tertiary);border-color:var(--border)}
+.badge[data-state="offline-alive"],.badge[data-state="gold"]{color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);border-color:color-mix(in srgb,var(--accent) 38%,transparent)}
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;font-weight:600;color:var(--text2);border:1px solid var(--border);border-radius:6px;padding:2px 7px;background:var(--surface)}
+.banner{display:flex;align-items:flex-start;gap:9px;border:1px solid;border-radius:var(--r-md);padding:10px 13px;font-size:12.5px;margin-bottom:var(--s3)}
+.banner[data-tone="info"]{color:var(--info);background:color-mix(in srgb,var(--info) 10%,transparent);border-color:color-mix(in srgb,var(--info) 34%,transparent)}
+.banner[data-tone="warning"]{color:var(--warning);background:color-mix(in srgb,var(--warning) 10%,transparent);border-color:color-mix(in srgb,var(--warning) 36%,transparent)}
+.banner[data-tone="danger"]{color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,transparent);border-color:color-mix(in srgb,var(--danger) 36%,transparent)}
+.banner[data-tone="success"]{color:var(--success);background:color-mix(in srgb,var(--success) 10%,transparent);border-color:color-mix(in srgb,var(--success) 34%,transparent)}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:var(--s4)}
+.grid{display:grid;gap:var(--s3)}
+.catalog{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
+.scenario{display:flex;flex-direction:column;gap:var(--s2);position:relative;overflow:hidden}
+.scenario::after{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:linear-gradient(var(--accent),var(--gold))}
+.scenario.deprecated{opacity:.72}
+.scenario.deprecated::after{background:var(--text2)}
+.scenario h3{font-size:15px;font-weight:800;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.scenario .desc{color:var(--text2);font-size:12.5px}
+.scenario .tags{display:flex;gap:6px;flex-wrap:wrap}
+.scenario .foot{display:flex;gap:8px;margin-top:auto;padding-top:var(--s2);flex-wrap:wrap}
+.runlayout{display:grid;grid-template-columns:1fr 300px;gap:var(--s4);align-items:start}
+@media (max-width:1080px){.runlayout{grid-template-columns:1fr}.shell{grid-template-columns:64px 1fr}.nav button span.txt{display:none}.nav .label,.nav .note{display:none}}
+.feedwrap{display:flex;flex-direction:column;border:1px solid var(--border);border-radius:var(--r-lg);background:var(--surface);overflow:hidden}
+.feedhead{display:flex;align-items:center;gap:var(--s2);padding:10px var(--s3);border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--tertiary) 60%,var(--surface));flex-wrap:wrap}
+.feed{display:flex;flex-direction:column;gap:var(--s3);padding:var(--s4);overflow-y:auto;max-height:56vh;min-height:320px}
+.msg{display:grid;gap:5px;max-width:92%;animation:fade .25s var(--ease)}
+.msg.user{align-self:flex-end;margin-left:auto}
+.msg .bubble{border:1px solid var(--border);border-radius:var(--r-lg);padding:11px 13px;background:var(--surface)}
+.msg.user .bubble{background:color-mix(in srgb,var(--accent) 13%,var(--surface));border-color:color-mix(in srgb,var(--accent) 30%,var(--border))}
+.msg.system .bubble{background:var(--tertiary);color:var(--text2);font-size:12px;border-style:dashed}
+.msg .meta{display:flex;gap:8px;font-size:10.5px;color:var(--text2)}
+.caret{display:inline-block;width:7px;height:1em;margin-left:2px;vertical-align:-2px;background:var(--accent);animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+.thought{border:1px dashed var(--border);border-radius:var(--r-md);background:var(--tertiary);color:var(--text2);font-size:12px}
+.thought summary{cursor:pointer;padding:8px 12px;font-weight:600;list-style:none}
+.thought summary::-webkit-details-marker{display:none}
+.thought summary::before{content:"▸ ";color:var(--accent)}
+.thought[open] summary::before{content:"▾ "}
+.thought .body{padding:0 12px 10px}
+.tool{border:1px solid var(--border);border-radius:var(--r-md);overflow:hidden}
+.tool .th{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;background:var(--tertiary);border-bottom:1px solid var(--border);font-family:ui-monospace,Menlo,monospace;font-size:11.5px}
+.tool .tb{padding:10px 12px;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;white-space:pre-wrap;color:var(--text2)}
+.spinner{width:13px;height:13px;border-radius:50%;border:2px solid currentColor;border-top-color:transparent;animation:spin .7s linear infinite;display:inline-block}
+@keyframes spin{to{transform:rotate(360deg)}}
+.hitl{border:1px solid color-mix(in srgb,var(--warning) 45%,var(--border));border-radius:var(--r-lg);padding:var(--s3);display:grid;gap:var(--s3);box-shadow:0 0 0 3px color-mix(in srgb,var(--warning) 9%,transparent);background:var(--surface)}
+.hitl[data-state="approved"]{border-color:color-mix(in srgb,var(--success) 45%,var(--border));box-shadow:0 0 0 3px color-mix(in srgb,var(--success) 9%,transparent)}
+.hitl[data-state="rejected"]{border-color:color-mix(in srgb,var(--danger) 45%,var(--border));box-shadow:0 0 0 3px color-mix(in srgb,var(--danger) 9%,transparent)}
+.hitl[data-state="locked"]{opacity:.94}
+.hitl .hh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:800}
+.diff{width:100%;border-collapse:collapse;font-size:12.5px}
+.diff th,.diff td{border:1px solid color-mix(in srgb,var(--border) 75%,transparent);padding:7px 10px;text-align:left;vertical-align:top}
+.diff th{background:var(--tertiary);color:var(--text2);font-size:10.5px;text-transform:uppercase;letter-spacing:.04em}
+.diff .add{background:color-mix(in srgb,var(--success) 15%,transparent);color:var(--success);font-weight:700}
+.diff .del{background:color-mix(in srgb,var(--danger) 13%,transparent);color:var(--danger);text-decoration:line-through}
+.diff .calc{color:var(--info)}
+.gate{display:flex;gap:9px;align-items:flex-start;border:1px dashed var(--border);border-radius:var(--r-md);padding:10px 12px;font-size:12.5px;cursor:pointer}
+.gate input{margin-top:2px;accent-color:var(--accent);width:15px;height:15px}
+.gate.error{border-color:var(--danger);animation:shake .3s}
+@keyframes shake{25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
+.audit{font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:var(--text2);border:1px dashed var(--border);border-radius:999px;padding:5px 10px;width:max-content;max-width:100%}
+.hitl .actions{display:flex;gap:8px;flex-wrap:wrap}
+.composer{display:grid;grid-template-columns:1fr auto;gap:var(--s2);padding:var(--s3);border-top:1px solid var(--border);background:color-mix(in srgb,var(--tertiary) 50%,var(--surface))}
+.composer textarea{resize:none;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface);color:var(--text);padding:9px 12px;font:inherit;min-height:42px;max-height:120px}
+.composer .hint{grid-column:1/-1;font-size:10.5px;color:var(--text2)}
+.side{display:grid;gap:var(--s3)}
+.steps{display:grid;gap:9px}
+.step{display:grid;grid-template-columns:14px 1fr auto;gap:9px;align-items:center;font-size:12.5px}
+.step .dot{width:12px;height:12px;border-radius:50%;background:var(--border)}
+.step[data-state="done"] .dot{background:var(--success)}
+.step[data-state="active"] .dot{background:var(--info);box-shadow:0 0 0 4px color-mix(in srgb,var(--info) 18%,transparent)}
+.step[data-state="waiting"] .dot{background:var(--warning);box-shadow:0 0 0 4px color-mix(in srgb,var(--warning) 18%,transparent)}
+.step[data-state="future"]{color:var(--text2)}
+.step .st{font-size:10px;color:var(--text2)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:12px}
+.kv dt{color:var(--text2)}
+.kv dd{font-family:ui-monospace,Menlo,monospace;text-align:right}
+.artifact{display:flex;align-items:center;gap:8px;font-size:12px;padding:6px 0;border-bottom:1px dashed var(--border)}
+.artifact:last-child{border-bottom:0}
+.trace{display:inline-flex;align-items:center;gap:6px;color:var(--info);font-family:ui-monospace,Menlo,monospace;font-size:11.5px;cursor:pointer;background:none;border:none}
+.trace:hover{text-decoration:underline}
+table.runs{width:100%;border-collapse:collapse;font-size:12.5px}
+table.runs th,table.runs td{border-bottom:1px solid var(--border);padding:9px 10px;text-align:left}
+table.runs th{color:var(--text2);font-size:10.5px;text-transform:uppercase;letter-spacing:.04em}
+table.runs tr:hover td{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.filters{display:flex;gap:var(--s2);flex-wrap:wrap;margin-bottom:var(--s3)}
+select,input[type="text"]{border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface);color:var(--text);padding:7px 11px;font:inherit;font-size:12.5px}
+.field{display:grid;gap:6px}
+.field label{font-size:12px;font-weight:600}
+.switch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px dashed var(--border)}
+.switch:last-child{border-bottom:0}
+.toggle{position:relative;width:42px;height:24px;border-radius:999px;border:1px solid var(--border);background:var(--tertiary);cursor:pointer;transition:background .15s}
+.toggle::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--text2);transition:transform .15s,background .15s}
+.toggle[aria-pressed="true"]{background:color-mix(in srgb,var(--accent) 30%,var(--tertiary));border-color:var(--accent)}
+.toggle[aria-pressed="true"]::after{transform:translateX(18px);background:var(--accent)}
+.states{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+.statecard{display:grid;gap:var(--s2)}
+.statecard h3{font-size:14px;font-weight:800}
+.statecard p{color:var(--text2);font-size:12px}
+.skeleton{height:12px;border-radius:8px;background:linear-gradient(90deg,var(--tertiary),color-mix(in srgb,var(--border) 60%,var(--tertiary)),var(--tertiary));background-size:200% 100%;animation:shimmer 1.3s linear infinite}
+@keyframes shimmer{to{background-position:-200% 0}}
+.empty{display:grid;place-items:center;text-align:center;gap:8px;padding:var(--s5);color:var(--text2)}
+.empty .ic{font-size:34px;opacity:.6}
+.errorb{border:1px solid color-mix(in srgb,var(--danger) 25%,var(--border));background:color-mix(in srgb,var(--danger) 6%,var(--surface));border-radius:var(--r-lg);padding:var(--s4);display:grid;gap:8px;text-align:center}
+.errorb h3{color:var(--danger)}
+.toasts{position:fixed;bottom:var(--s4);right:var(--s4);z-index:800;display:flex;flex-direction:column;gap:8px;max-width:360px}
+.toast{display:flex;gap:9px;align-items:flex-start;background:var(--surface);border:1px solid var(--border);border-left:3px solid var(--info);border-radius:var(--r-md);padding:11px 13px;box-shadow:var(--shadow);animation:slidein .3s var(--ease);font-size:12.5px}
+.toast[data-tone="success"]{border-left-color:var(--success)}
+.toast[data-tone="warning"]{border-left-color:var(--warning)}
+.toast[data-tone="danger"]{border-left-color:var(--danger)}
+@keyframes slidein{from{transform:translateX(110%);opacity:0}to{transform:none;opacity:1}}
+.toast button{margin-left:auto;background:none;border:none;color:var(--text2);cursor:pointer;font-size:14px}
+.backdrop{position:fixed;inset:0;z-index:700;background:rgb(0 0 0 / .55);display:none;place-items:center;animation:fade .15s}
+.backdrop.open{display:grid}
+.dialog{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:var(--s4);box-shadow:var(--shadow);max-width:460px;width:92%;animation:pop .18s var(--ease)}
+@keyframes pop{from{transform:scale(.95);opacity:0}to{transform:none;opacity:1}}
+.dialog h3{font-size:16px;margin-bottom:8px}
+.dialog p{color:var(--text2);font-size:12.5px;margin-bottom:var(--s4)}
+.dialog .actions{display:flex;gap:8px;justify-content:flex-end}
+.kbd{display:inline-flex;border:1px solid var(--border);background:var(--tertiary);border-radius:6px;padding:1px 6px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;font-weight:700}
+.foot{margin-top:var(--s5);font-size:11px;color:var(--text2);border-top:1px dashed var(--border);padding-top:var(--s3)}
+</style>
+</head>
+<body data-density="comfort">
+<a class="skip" href="#main">К основному контенту</a>
+<div class="app">
+  <header class="topbar">
+    <div class="brand"><span class="mark">⚙</span><span>Фабрика агентов<small data-i18n="subtitle">Операционная панель · preview v0.3</small></span></div>
+    <div class="grow"></div>
+    <span class="conn" id="conn" data-state="online"><span class="dot"></span><span id="conn-text" data-i18n="online">Онлайн</span></span>
+    <button class="iconbtn" id="theme-btn" data-action="theme" title="Тема" aria-pressed="true">☾</button>
+    <button class="iconbtn" id="density-btn" data-action="density" title="Плотность" aria-pressed="false">▦</button>
+    <span class="user"><span class="avatar">АШ</span><span><b>А. Шабан</b> · fab-accounting</span></span>
+  </header>
+  <div class="shell">
+    <nav class="nav" aria-label="Разделы">
+      <div class="label" data-i18n="workspace">Рабочее место</div>
+      <button data-action="nav" data-view="catalog"><span class="ic">▥</span><span class="txt" data-i18n="nav_catalog">Каталог сценариев</span></button>
+      <button data-action="nav" data-view="run" aria-current="true"><span class="ic">▶</span><span class="txt" data-i18n="nav_run">Активный ран</span><span class="pill" id="nav-hitl">HITL</span></button>
+      <button data-action="nav" data-view="history"><span class="ic">≡</span><span class="txt" data-i18n="nav_history">История ранов</span></button>
+      <div class="label" data-i18n="service">Сервис</div>
+      <button data-action="nav" data-view="states"><span class="ic">◍</span><span class="txt" data-i18n="nav_states">Состояния</span></button>
+      <button data-action="nav" data-view="settings"><span class="ic">⚙</span><span class="txt" data-i18n="nav_settings">Настройки</span></button>
+      <div class="note" data-i18n="nav_note">Видимость каталога ограничена AD-группами (UX). Принуждение доступа — на воркере. Сводка, dry-run и командная палитра отложены.</div>
+    </nav>
+    <main class="main" id="main">
+      <section class="view" id="view-catalog"></section>
+      <section class="view active" id="view-run"></section>
+      <section class="view" id="view-history"></section>
+      <section class="view" id="view-states"></section>
+      <section class="view" id="view-settings"></section>
+      <div class="foot">Preview v0.3 · синхронизировано с docs/interfaces.md (утверждённое приложение к readme.md v5.3.1). Данные симулированы. Автономный файл: без CDN, системные шрифты.</div>
+    </main>
   </div>
-
-  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
-
-  <div class="dialog-backdrop hidden" id="dialogBackdrop">
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle">
-      <h2 class="dialog-title" id="dialogTitle">Подтверждение</h2>
-      <p class="dialog-description" id="dialogDescription">Это действие может привести к побочному эффекту.</p>
-      <div class="dialog-actions">
-        <button class="btn btn-outline" id="dialogCancel">Отмена</button>
-        <button class="btn btn-primary" id="dialogConfirm">Подтвердить</button>
-      </div>
-    </div>
+</div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<div class="backdrop" id="backdrop" role="dialog" aria-modal="true">
+  <div class="dialog">
+    <h3 id="dlg-title"></h3><p id="dlg-text"></p>
+    <div class="actions"><button class="btn ghost" data-action="close-dialog" data-i18n="cancel">Отмена</button><button class="btn danger" id="dlg-confirm" data-i18n="confirm">Подтвердить</button></div>
   </div>
-
-  <div class="command-palette-backdrop hidden" id="paletteBackdrop"></div>
-  <div class="command-palette hidden" id="commandPalette" role="dialog" aria-modal="true" aria-label="Command palette">
-    <input class="command-input" id="commandInput" placeholder="Поиск: сценарий, ран, экран, действие..." autocomplete="off" />
-    <div class="command-list" id="commandList"></div>
-  </div>
-
-  <script>
-    const root = document.documentElement;
-    const views = Array.from(document.querySelectorAll('.view'));
-    const navButtons = Array.from(document.querySelectorAll('.nav-btn[data-view]'));
-    const breadcrumb = document.getElementById('breadcrumb');
-
-    const viewTitles = {
-      dashboard: 'Dashboard / Сводка',
-      catalog: 'Каталог / Сценарии',
-      run: 'Ран / invoice-processing',
-      history: 'Реестр / История ранов',
-      states: 'Сервис / Состояния',
-      settings: 'Сервис / Настройки'
-    };
-
-    function setView(viewName) {
-      views.forEach(view => view.classList.remove('active'));
-      navButtons.forEach(btn => btn.removeAttribute('aria-current'));
-
-      const view = document.getElementById(`view-${viewName}`);
-      const btn = document.querySelector(`.nav-btn[data-view="${viewName}"]`);
-
-      if (view) view.classList.add('active');
-      if (btn) btn.setAttribute('aria-current', 'page');
-      if (breadcrumb) breadcrumb.textContent = viewTitles[viewName] || viewName;
-    }
-
-    navButtons.forEach(btn => {
-      btn.addEventListener('click', () => setView(btn.dataset.view));
-    });
-
-    document.querySelectorAll('[data-navigate]').forEach(el => {
-      el.addEventListener('click', () => setView(el.dataset.navigate));
-    });
-
-    // Theme
-    const themeBtn = document.getElementById('themeBtn');
-    const themeSelect = document.getElementById('themeSelect');
-
-    function applyTheme(theme) {
-      root.dataset.theme = theme;
-      root.classList.toggle('dark', theme === 'dark');
-      if (themeBtn) themeBtn.textContent = theme === 'dark' ? '☀' : '☾';
-      if (themeSelect) themeSelect.value = theme;
-    }
-
-    themeBtn?.addEventListener('click', () => {
-      applyTheme(root.dataset.theme === 'dark' ? 'light' : 'dark');
-    });
-
-    themeSelect?.addEventListener('change', e => applyTheme(e.target.value));
-
-    // Density
-    const densityBtn = document.getElementById('densityBtn');
-    const densitySelect = document.getElementById('densitySelect');
-
-    function applyDensity(density) {
-      root.dataset.density = density;
-      if (densitySelect) densitySelect.value = density;
-    }
-
-    densityBtn?.addEventListener('click', () => {
-      applyDensity(root.dataset.density === 'compact' ? 'comfort' : 'compact');
-    });
-
-    densitySelect?.addEventListener('change', e => applyDensity(e.target.value));
-
-    // Print
-    document.getElementById('printBtn')?.addEventListener('click', () => window.print());
-
-    // Toasts
-    function showToast(title, message, tone = 'info') {
-      const container = document.getElementById('toastContainer');
-      const toast = document.createElement('div');
-      toast.className = 'toast';
-      toast.dataset.tone = tone;
-      toast.innerHTML = `
-        <div style="min-width:0">
-          <div class="toast-title">${title}</div>
-          <div class="toast-message">${message}</div>
-        </div>
-      `;
-      container.appendChild(toast);
-
-      setTimeout(() => {
-        toast.style.opacity = '0';
-        toast.style.transform = 'translateX(24px)';
-        toast.style.transition = 'all 220ms ease';
-        setTimeout(() => toast.remove(), 240);
-      }, 4200);
-    }
-
-    // Dialog
-    const dialogBackdrop = document.getElementById('dialogBackdrop');
-    const dialogTitle = document.getElementById('dialogTitle');
-    const dialogDescription = document.getElementById('dialogDescription');
-    const dialogConfirm = document.getElementById('dialogConfirm');
-    const dialogCancel = document.getElementById('dialogCancel');
-    let dialogAction = null;
-
-    function openDialog(title, description, tone = 'primary', action = null) {
-      dialogTitle.textContent = title;
-      dialogDescription.textContent = description;
-      dialogConfirm.className = tone === 'danger' ? 'btn btn-danger' : 'btn btn-primary';
-      dialogAction = action;
-      dialogBackdrop.classList.remove('hidden');
-      dialogConfirm.focus();
-    }
-
-    function closeDialog() {
-      dialogBackdrop.classList.add('hidden');
-      dialogAction = null;
-    }
-
-    dialogCancel?.addEventListener('click', closeDialog);
-
-    dialogBackdrop?.addEventListener('click', e => {
-      if (e.target === dialogBackdrop) closeDialog();
-    });
-
-    dialogConfirm?.addEventListener('click', () => {
-      if (typeof dialogAction === 'function') dialogAction();
-      closeDialog();
-    });
-
-    document.addEventListener('keydown', e => {
-      if (e.key === 'Escape') {
-        closeDialog();
-        closePalette();
-      }
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        openPalette();
-      }
-    });
-
-    // Connection simulation
-    const connectionStatus = document.getElementById('connectionStatus');
-    const connectionText = document.getElementById('connectionText');
-    const reconnectBanner = document.getElementById('reconnectBanner');
-    const offlineAliveBanner = document.getElementById('offlineAliveBanner');
-    const runStatusBadge = document.getElementById('runStatusBadge');
-
-    let connectionMode = 0;
-
-    function setConnectionState(state) {
-      connectionMode = state;
-      connectionStatus.dataset.state = state;
-
-      reconnectBanner?.classList.add('hidden');
-      offlineAliveBanner?.classList.add('hidden');
-
-      if (state === 'online') {
-        connectionText.textContent = 'Онлайн';
-        showToast('Gateway', 'SSE соединение восстановлено. Live tail доступен.', 'success');
-      }
-
-      if (state === 'reconnecting') {
-        connectionText.textContent = 'Реконнект';
-        reconnectBanner?.classList.remove('hidden');
-        setView('run');
-        showToast('AG-UI Gateway', 'Потеря SSE. Идёт реконнект по Last-Event-ID.', 'warning');
-      }
-
-      if (state === 'offline-alive') {
-        connectionText.textContent = 'Offline-alive';
-        offlineAliveBanner?.classList.remove('hidden');
-        runStatusBadge?.setAttribute('data-state', 'offline-alive');
-        setView('run');
-        showToast('Ран', 'Вкладка была неактивна. Состояние восстановлено из чекпоинта.', 'info');
-      }
-    }
-
-    document.getElementById('simulateConnBtn')?.addEventListener('click', () => {
-      const next = (connectionMode + 1) % 3;
-      setConnectionState(['online', 'reconnecting', 'offline-alive'][next]);
-    });
-
-    // Dry-run
-    const dryRunToggle = document.getElementById('dryRunToggle');
-    const dryRunBanner = document.getElementById('dryRunBanner');
-
-    dryRunToggle?.addEventListener('change', () => {
-      dryRunBanner?.classList.toggle('hidden', !dryRunToggle.checked);
-      showToast(
-        'Dry-run',
-        dryRunToggle.checked
-          ? 'Режимdry-run включён: side-effect ноды будут пропущены.'
-          : 'Режим dry-run выключен.',
-        dryRunToggle.checked ? 'info' : 'success'
-      );
-    });
-
-    // HITL approve/reject
-    const hitlForm = document.getElementById('hitlForm');
-    const hitlBadge = document.getElementById('hitlBadge');
-    const approveBtn = document.getElementById('approveBtn');
-    const rejectBtn = document.getElementById('rejectBtn');
-    const gateCheckbox = document.getElementById('gateCheckbox');
-    const gateLabel = document.getElementById('gateLabel');
-    const auditLine = document.getElementById('auditLine');
-
-    function lockHitl() {
-      hitlForm.dataset.state = 'locked';
-      hitlBadge.dataset.state = 'locked';
-      hitlBadge.textContent = 'locked';
-      approveBtn.disabled = true;
-      rejectBtn.disabled = true;
-      gateCheckbox.disabled = true;
-      auditLine.textContent = 'audit: утверждение отправлено · idempotency_key=9f8c... · ожидание подтверждения воркера';
-    }
-
-    function resolveHitl(approved) {
-      hitlForm.dataset.state = approved ? 'approved' : 'rejected';
-      hitlBadge.dataset.state = approved ? 'approved' : 'rejected';
-      hitlBadge.textContent = approved ? 'approved' : 'rejected';
-      runStatusBadge.dataset.state = approved ? 'running' : 'cancelled';
-      runStatusBadge.textContent = approved ? 'running' : 'cancelled';
-
-      auditLine.textContent = approved
-        ? 'audit: А. Шабан · 10:44:02 · approved · effect=arm.create_document · idempotency_key=9f8c...'
-        : 'audit: А. Шабан · 10:44:02 · rejected · effect=notify.operator · idempotency_key=9f8c...';
-
-      showToast(
-        approved ? 'HITL утверждено' : 'HITL отклонено',
-        approved
-          ? 'Ровно один эффект будет применён. Повторное утверждение визуально и функционально заблокировано.'
-          : 'Side-effect не выполнен. Оператор уведомлён, ран переведён в отменённое состояние.',
-        approved ? 'success' : 'warning'
-      );
-    }
-
-    approveBtn?.addEventListener('click', () => {
-      if (!gateCheckbox.checked) {
-        gateLabel.classList.add('error');
-        setTimeout(() => gateLabel.classList.remove('error'), 450);
-        showToast('Подтверждение', 'Отметьте gate перед утверждением HITL.', 'danger');
-        return;
-      }
-
-      openDialog(
-        'Утвердить HITL?',
-        'Будет выполнена бизнес-операция в АРМ. Idempotency-key гарантирует ровно один эффект.',
-        'primary',
-        () => {
-          lockHitl();
-          setTimeout(() => resolveHitl(true), 700);
-        }
-      );
-    });
-
-    rejectBtn?.addEventListener('click', () => {
-      openDialog(
-        'Отклонить HITL?',
-        'Side-effect не будет выполнен. Граф пойдёт в ветку reject.',
-        'danger',
-        () => {
-          lockHitl();
-          setTimeout(() => resolveHitl(false), 700);
-        }
-      );
-    });
-
-    // Command palette
-    const palette = document.getElementById('commandPalette');
-    const paletteBackdrop = document.getElementById('paletteBackdrop');
-    const paletteOpenBtn = document.getElementById('paletteOpenBtn');
-    const commandInput = document.getElementById('commandInput');
-    const commandList = document.getElementById('commandList');
-
-    const paletteItems = [
-      { title: 'Dashboard', desc: 'Сводка смены и здоровье контуров', action: () => setView('dashboard') },
-      { title: 'Каталог сценариев', desc: 'invoice-processing, report-consolidation, router', action: () => setView('catalog') },
-      { title: 'Активный ран run_8f21', desc: 'waiting-hitl · invoice-processing@2.1.0', action: () => setView('run') },
-      { title: 'История ранов', desc: 'Реестр, фильтры, экспорт, трейсы', action: () => setView('history') },
-      { title: 'Состояния UI', desc: 'reconnecting, offline-alive, empty, error, dry-run', action: () => setView('states') },
-      { title: 'Настройки', desc: 'Тема, плотность, локаль, reasoning', action: () => setView('settings') },
-      { title: 'Запустить dry-run', desc: 'Без побочных эффектов', action: () => { setView('run'); dryRunToggle.checked = true; dryRunToggle.dispatchEvent(new Event('change')); } },
-      { title: 'Симулировать реконнект', desc: 'Last-Event-ID + snapshot', action: () => setConnectionState('reconnecting') },
-      { title: 'Открыть Langfuse', desc: 'trace_id из рана', action: () => showToast('Langfuse', 'В production ссылка будет формироваться по trace_id рана.', 'info') }
-    ];
-
-    function renderPalette(query = '') {
-      const q = query.trim().toLowerCase();
-      const filtered = paletteItems.filter(item =>
-        !q || item.title.toLowerCase().includes(q) || item.desc.toLowerCase().includes(q)
-      );
-
-      commandList.innerHTML = '';
-
-      filtered.forEach((item, index) => {
-        const btn = document.createElement('button');
-        btn.className = 'command-item';
-        if (index === 0) btn.setAttribute('aria-selected', 'true');
-        btn.innerHTML = `
-          <div class="command-item-main">
-            <div class="command-item-title">${item.title}</div>
-            <div class="command-item-desc">${item.desc}</div>
-          </div>
-          <span class="kbd">↵</span>
-        `;
-        btn.addEventListener('click', () => {
-          item.action();
-          closePalette();
-        });
-        commandList.appendChild(btn);
-      });
-
-      if (!filtered.length) {
-        commandList.innerHTML = '<div class="empty-state" style="min-height:120px;padding:24px"><div class="empty-state-title">Ничего не найдено</div><div class="empty-state-description">Попробуйте другой запрос или откройте каталог.</div></div>';
-      }
-    }
-
-    function openPalette() {
-      palette.classList.remove('hidden');
-      paletteBackdrop.classList.remove('hidden');
-      commandInput.value = '';
-      renderPalette();
-      commandInput.focus();
-    }
-
-    function closePalette() {
-      palette.classList.add('hidden');
-      paletteBackdrop.classList.add('hidden');
-    }
-
-    paletteOpenBtn?.addEventListener('click', openPalette);
-    paletteBackdrop?.addEventListener('click', closePalette);
-
-    commandInput?.addEventListener('input', e => renderPalette(e.target.value));
-
-    commandInput?.addEventListener('keydown', e => {
-      if (e.key === 'Enter') {
-        const first = commandList.querySelector('.command-item');
-        first?.click();
-      }
-    });
-
-    // Initial demo polish
-    applyTheme('light');
-    applyDensity('comfort');
-    renderPalette();
-
-    setTimeout(() => {
-      showToast('Preview загружен', 'Это автономное UX-превью. Финальные компоненты будут собраны на shadcn/ui + assistant-ui + AG-UI.', 'info');
-    }, 450);
-  </script>
+</div>
+<script>
+(function(){
+"use strict";
+var store={get:function(k,d){try{var v=localStorage.getItem("af."+k);return v===null?d:JSON.parse(v);}catch(e){return d;}},set:function(k,v){try{localStorage.setItem("af."+k,JSON.stringify(v));}catch(e){}}};
+var I18N={
+ ru:{subtitle:"Операционная панель · preview v0.3",online:"Онлайн",reconnecting:"Реконнект",workspace:"Рабочее место",service:"Сервис",
+  nav_catalog:"Каталог сценариев",nav_run:"Активный ран",nav_history:"История ранов",nav_states:"Состояния",nav_settings:"Настройки",
+  nav_note:"Видимость каталога ограничена AD-группами (UX). Принуждение доступа — на воркере. Сводка, dry-run и командная палитра отложены.",
+  cancel:"Отмена",confirm:"Подтвердить",catalog_h:"Каталог сценариев",catalog_p:"Карточки из scenarios.json. Фильтр по группам — только UX; запуск проверяется на воркере.",
+  run:"Запустить",history:"История",open:"Открыть",back:"Вернуться",retry:"Повторить",report:"Отчёт",
+  history_h:"История ранов",history_p:"Реестр в PostgreSQL ВМ №2. Фильтрация и возврат к паузам.",
+  settings_h:"Настройки оператора",settings_p:"Тема, плотность, размышления, автопрокрутка, локаль. Без влияния на безопасность и доступы.",
+  states_h:"Состояния интерфейса",states_p:"Первоклассные объекты панели: оператор всегда понимает, что происходит.",
+  approve:"Утвердить и провести",reject:"Отклонить",send:"Отправить",reasoning:"Размышления",autoscroll:"Автопрокрутка",reconnect:"Симулировать реконнект",cancel_run:"Отменить ран"},
+ en:{subtitle:"Operator panel · preview v0.3",online:"Online",reconnecting:"Reconnecting",workspace:"Workspace",service:"Service",
+  nav_catalog:"Scenario catalog",nav_run:"Active run",nav_history:"Run history",nav_states:"States",nav_settings:"Settings",
+  nav_note:"Catalog visibility is limited by AD groups (UX). Access enforcement happens on the worker. Dashboard, dry-run and command palette are deferred.",
+  cancel:"Cancel",confirm:"Confirm",catalog_h:"Scenario catalog",catalog_p:"Cards from scenarios.json. Group filter is UX only; launch is verified on the worker.",
+  run:"Launch",history:"History",open:"Open",back:"Return",retry:"Retry",report:"Report",
+  history_h:"Run history",history_p:"Registry in PostgreSQL VM2. Filtering and return to pauses.",
+  settings_h:"Operator settings",settings_p:"Theme, density, reasoning, autoscroll, locale. No effect on security or access.",
+  states_h:"Interface states",states_p:"First-class objects: the operator always knows what is happening.",
+  approve:"Approve & post",reject:"Reject",send:"Send",reasoning:"Reasoning",autoscroll:"Autoscroll",reconnect:"Simulate reconnect",cancel_run:"Cancel run"}
+};
+var S={
+ theme:store.get("theme","dark"),density:store.get("density","comfort"),reasoning:store.get("reasoning",true),
+ autoscroll:store.get("autoscroll",true),reduceMotion:store.get("reduceMotion",false),lang:store.get("lang","ru"),
+ numFmt:store.get("numFmt","ru-RU"),tz:store.get("tz","Europe/Moscow"),view:"run",
+ groups:["fab-accounting","fab-docs","fab-legal"],
+ scenarios:[
+  {id:"invoice-processing",version:"2.2.0",group:"fab-accounting",lifecycle:"active",trigger:"operator",models:["local-reasoning-70b","local-coder-32b"],corp:"VM4 read + ARM write",hitl:true,desc:"Обработка входящего счёта: OCR, извлечение, детерминированный расчёт итогов, HITL-сравнение, проводка в АРМ."},
+  {id:"document-intake-router",version:"3.0.1",group:"fab-docs",lifecycle:"active",trigger:"router",models:["local-coder-32b"],corp:"VM4 read",hitl:false,desc:"Маршрутизация входящих документов по типу: счёт, акт, договор, служебная записка. Классификатор и allowed_set."},
+  {id:"contract-review",version:"0.9.4",group:"fab-legal",lifecycle:"deprecated",supersedes:"legal-risk-scoring@1.0.0",trigger:"operator",models:["local-reasoning-70b"],corp:"VM4 read",hitl:true,desc:"Первичная проверка договора. Устаревает в пользу legal-risk-scoring."},
+  {id:"report-consolidation",version:"1.7.2",group:"fab-analytics",lifecycle:"active",trigger:"schedule",models:["local-reasoning-70b"],corp:"VM4 read",hitl:true,desc:"Сборка управленческого отчёта из нескольких источников."},
+  {id:"legal-risk-scoring",version:"1.0.0",group:"fab-legal",lifecycle:"active",trigger:"operator",models:["local-reasoning-70b"],corp:"VM4 read",hitl:true,desc:"Скоринг юридических рисков договора по корпоративным стандартам."}
+ ],
+ runs:[
+  {id:"run_8f21",scenario:"invoice-processing",version:"2.2.0",status:"waiting-hitl",operator:"А. Шабан",dur:"00:12:44"},
+  {id:"run_8f19",scenario:"report-consolidation",version:"1.7.2",status:"running",operator:"schedule",dur:"00:02:10"},
+  {id:"run_8f18",scenario:"document-intake-router",version:"3.0.1",status:"offline-alive",operator:"event",dur:"00:08:02"},
+  {id:"run_8f12",scenario:"contract-review",version:"0.9.4",status:"done",operator:"А. Шабан",dur:"01:04:18"},
+  {id:"run_8f09",scenario:"invoice-processing",version:"2.2.0",status:"failed",operator:"event",dur:"00:01:39"},
+  {id:"run_8f05",scenario:"invoice-processing",version:"2.2.0",status:"cancelled",operator:"А. Шабан",dur:"00:00:42"}
+ ],
+ currentRun:"run_8f21",runStatus:"waiting-hitl",
+ hitl:{state:"pending",key:"9f8c21ae-4b21-4c8e-9a77-1f2e3d4c5b6a"},
+ steps:[["router","done"],["ocr","done"],["extract","done"],["totals","done"],["approve","waiting"],["post","future"]],
+ messages:[
+  {role:"user",text:"Обработай входящий счёт 1048576 от ООО «Ромашка». Проверь итоги и подготовь к проводке.",time:"10:42:18"},
+  {role:"system",text:"Выбран сценарий invoice-processing@2.2.0. Доступ подтверждён группой fab-accounting. Контекст модели собран по allowlist: только разрешённые алгоритмы и инструменты.",time:"10:42:19"},
+  {role:"tool",name:"ocr.paddle.batch@1.2.0",state:"done",body:"pages: 2\nlayoutParsingResults: 2\nconfidence: 0.981\nartifact: source.pdf (Gateway proxy)",time:"10:42:24"},
+  {role:"thought",text:"Сопоставляю реквизиты с мастер-данными VM4. НДС и округления пересчитываю детерминированным алгоритмом, не моделью.",time:"10:42:27"},
+  {role:"agent",text:"Извлёк реквизиты счёта. Ниже — сравнение с источником и детерминированный расчёт итогов.",time:"10:42:31"},
+  {role:"tool",name:"finance.invoice.totals@1.3.0",state:"done",badge:"sandbox · pure",body:"execution: runsc / --network none\ninput_hash: sha256:3fa4…\noutput: { subtotal: 120000.00, vat: 20000.00, total: 140000.00, currency: RUB, rounding: half-up }",time:"10:42:36"},
+  {role:"hitl"},
+  {role:"system",text:"Следующая нода post имеет class: side-effect и недоступна без утверждения HITL. После подтверждения воркер выполнит операцию в АРМ по mTLS.",time:"10:43:02"}
+ ],
+ dlgAction:null,histFilter:"all"
+};
+function t(k){return (I18N[S.lang]&&I18N[S.lang][k])||I18N.ru[k]||k;}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
+function money(v){try{return new Intl.NumberFormat(S.numFmt,{style:"currency",currency:"RUB",minimumFractionDigits:2}).format(v);}catch(e){return v.toFixed(2)+" ₽";}}
+function uuid(){return (window.crypto&&crypto.randomUUID)?crypto.randomUUID():"9f8c21ae-4b21-4c8e-9a77-1f2e3d4c5b6a";}
+function applyPrefs(){
+ document.documentElement.classList.toggle("dark",S.theme==="dark");
+ document.body.dataset.density=S.density;
+ document.body.dataset.reduceMotion=S.reduceMotion?"true":"false";
+ document.documentElement.lang=S.lang;
+ var tb=document.getElementById("theme-btn");tb.textContent=S.theme==="dark"?"☾":"☀";tb.setAttribute("aria-pressed",S.theme==="dark");
+ document.getElementById("density-btn").setAttribute("aria-pressed",S.density==="compact");
+ document.querySelectorAll("[data-i18n]").forEach(function(el){el.textContent=t(el.dataset.i18n);});
+}
+function toast(tone,text){
+ var box=document.getElementById("toasts");var el=document.createElement("div");
+ el.className="toast";el.dataset.tone=tone;el.innerHTML="<span>"+esc(text)+"</span><button aria-label='Закрыть'>×</button>";
+ el.querySelector("button").onclick=function(){el.remove();};box.appendChild(el);
+ setTimeout(function(){if(el.parentNode)el.remove();},4200);
+}
+function openDialog(title,text,action){
+ S.dlgAction=action;document.getElementById("dlg-title").textContent=title;document.getElementById("dlg-text").textContent=text;
+ document.getElementById("backdrop").classList.add("open");document.getElementById("dlg-confirm").focus();
+}
+function closeDialog(){document.getElementById("backdrop").classList.remove("open");S.dlgAction=null;}
+function badge(state,label){return '<span class="badge" data-state="'+state+'">'+esc(label||state)+"</span>";}
+function setConn(state){var c=document.getElementById("conn");c.dataset.state=state;document.getElementById("conn-text").textContent=state==="online"?t("online"):t("reconnecting");}
+function renderCatalog(){
+ var visible=S.scenarios.filter(function(s){return S.groups.indexOf(s.group)>=0;});
+ var cards=visible.map(function(s){
+  var dep=s.lifecycle==="deprecated";
+  var tags='<span class="tag">'+esc(s.version)+'</span><span class="tag">'+esc(s.group)+'</span><span class="tag">trigger: '+esc(s.trigger)+'</span><span class="tag">модели: '+esc(s.models.join(" / "))+'</span><span class="tag">corp: '+esc(s.corp)+'</span>'+(s.hitl?'<span class="tag">HITL</span>':"");
+  var foot=dep?'<button class="btn sm" disabled>Запуск запрещён</button><span class="tag">supersedes: '+esc(s.supersedes)+'</span>':'<button class="btn primary sm" data-action="start-run" data-scenario="'+s.id+'">'+t("run")+'</button><button class="btn sm ghost" data-action="nav" data-view="history">'+t("history")+'</button>';
+  return '<div class="card scenario'+(dep?" deprecated":"")+'"><h3>'+esc(s.id)+" "+badge(dep?"deprecated":"success",s.lifecycle)+'</h3><div class="desc">'+esc(s.desc)+'</div><div class="tags">'+tags+'</div><div class="foot">'+foot+"</div></div>";
+ }).join("");
+ document.getElementById("view-catalog").innerHTML='<div class="head"><div><h1>'+t("catalog_h")+'</h1><p>'+t("catalog_p")+'</p></div><div class="grow"></div><span class="tag">'+visible.length+" из "+S.scenarios.length+" сценариев видимы профилю</span></div>"+'<div class="grid catalog">'+cards+"</div>";
+}
+function diffTable(){
+ var rows=[["Номер счёта","1048576","1048576","match"],["Поставщик","ООО «Ромашка»","ООО «Ромашка»","match"],["Сумма без НДС",money(120000),money(120000),"calc"],["НДС",money(20000),money(21600),"del"],["Итого",money(140000),money(140000),"add"]];
+ var body=rows.map(function(r){var cls=r[3]==="del"?"del":r[3]==="add"?"add":r[3]==="calc"?"calc":"";var st=r[3]==="match"?"match":r[3]==="calc"?"calculated":r[3]==="del"?"mismatch":"corrected";return "<tr><td>"+esc(r[0])+"</td><td>"+esc(r[1])+'</td><td class="'+cls+'">'+esc(r[2])+"</td><td>"+st+"</td></tr>";}).join("");
+ return '<table class="diff"><thead><tr><th>Поле</th><th>Источник</th><th>Извлечено агентом</th><th>Статус</th></tr></thead><tbody>'+body+"</tbody></table>";
+}
+function hitlBlock(){
+ var st=S.hitl.state;
+ var head='<div class="hh">HITL · a2ui/diff '+badge(st==="approved"?"approved":st==="rejected"?"rejected":st==="locked"?"waiting":"waiting-hitl",st)+"</div>";
+ var note='<div class="banner" data-tone="warning">Утверждение требуется перед side-effect нодой arm.create_document@2.0.0. Форма доставлена каноническим tool-call событием; возобновление — через REST resume.</div>';
+ var gate=st==="pending"?'<label class="gate" id="gate"><input type="checkbox" id="gate-check"><span>Подтверждаю, что расхождения проверены. Утверждение создаст ровно один эффект в АРМ благодаря idempotency_key.</span></label>':"";
+ var actions="";
+ if(st==="pending")actions='<div class="actions"><button class="btn primary" data-action="approve">'+t("approve")+'</button><button class="btn danger" data-action="reject">'+t("reject")+'</button><button class="trace" data-action="trace">↗ Langfuse</button></div>';
+ else if(st==="locked")actions='<div class="actions"><button class="btn primary" disabled><span class="spinner"></span> Фиксация…</button></div>';
+ else actions='<div class="actions"><button class="btn" disabled>'+(st==="approved"?"Утверждено":"Отклонено")+'</button><button class="trace" data-action="trace">↗ Langfuse</button></div>';
+ var audit='<div class="audit">audit: '+(st==="pending"?"ожидается решение оператора":st==="locked"?"ключ зафиксирован":st==="approved"?"А. Шабан · утверждено · эффект применён":"А. Шабан · отклонено")+" · hitl_node=approve · idempotency_key="+S.hitl.key.slice(0,8)+"…</div>";
+ return '<div class="hitl" data-state="'+st+'">'+head+note+diffTable()+gate+actions+audit+"</div>";
+}
+function msgHtml(m){
+ if(m.role==="hitl")return hitlBlock();
+ if(m.role==="thought"){if(!S.reasoning)return "";return '<details class="thought"'+(S.reasoning?" open":"")+'><summary>'+t("reasoning")+'</summary><div class="body">'+esc(m.text)+"</div></details>";}
+ if(m.role==="tool"){var spin=m.state==="running"?'<span class="spinner"></span>':badge(m.state==="done"?"done":"danger",m.state);return '<div class="tool"><div class="th"><span>tool: '+esc(m.name)+(m.badge?' · '+esc(m.badge):"")+"</span>"+spin+'</div><div class="tb">'+esc(m.body)+"</div></div>";}
+ var cls=m.role==="user"?"user":m.role==="system"?"system":"agent";
+ var caret=m.streaming?'<span class="caret"></span>':"";
+ return '<div class="msg '+cls+'"><div class="meta"><span>'+esc(m.role==="user"?"Оператор":m.role==="system"?"System":"Агент")+"</span><span>"+esc(m.time||"")+'</span></div><div class="bubble">'+esc(m.text)+caret+"</div></div>";
+}
+function renderSteps(){return S.steps.map(function(s){var lbl=s[1]==="done"?"done":s[1]==="active"?"active":s[1]==="waiting"?"HITL":s[1]==="future"?"side-effect":"";return '<div class="step" data-state="'+s[1]+'"><span class="dot"></span><span>'+esc(s[0])+'</span><span class="st">'+lbl+"</span></div>";}).join("");}
+function renderRun(){
+ var run=S.runs.filter(function(r){return r.id===S.currentRun;})[0]||S.runs[0];
+ var feed=S.messages.map(msgHtml).join("");
+ var side='<div class="side"><div class="card"><div style="font-weight:800;margin-bottom:10px">Шаги графа</div><div class="steps">'+renderSteps()+"</div></div>"+
+  '<div class="card"><div style="font-weight:800;margin-bottom:10px">Контекст рана</div><dl class="kv"><dt>Scenario</dt><dd>'+esc(run.scenario+"@"+run.version)+'</dd><dt>Digest</dt><dd>sha256:7d91c4…</dd><dt>Thread</dt><dd>invoice-1048576</dd><dt>Principal</dt><dd>А. Шабан</dd><dt>Access</dt><dd>allow</dd><dt>Idempotency</dt><dd>'+S.hitl.key.slice(0,8)+'…</dd><dt>Checkpoint</dt><dd>PG saved</dd><dt>Stream</dt><dd>Redis XADD</dd></dl></div>'+
+  '<div class="card"><div style="font-weight:800;margin-bottom:6px">Источники и артефакты</div>'+[["source.pdf","S3"],["extract.json","validated"],["totals.out.json","schema ok"],["VM4 master data","mTLS read"]].map(function(a){return '<div class="artifact"><span class="grow">'+esc(a[0])+'</span><span class="tag">'+esc(a[1])+'</span><button class="btn sm ghost" data-action="download">↓</button></div>';}).join("")+
+  '<div class="banner" data-tone="info" style="margin:8px 0 0">Скачивание — через Gateway proxy ВМ №1 (маршрут ВМ №1→ВМ №2:8333).</div></div></div>';
+ var banner=S.runStatus==="reconnecting"?'<div class="banner" data-tone="warning">Соединение с Gateway потеряно. Идёт реконнект по Last-Event-ID; события буферизуются в Redis Streams, чекпоинты — в PostgreSQL.</div>':"";
+ document.getElementById("view-run").innerHTML='<div class="head"><div><h1>Ран '+esc(run.id)+'</h1><p>'+esc(run.scenario+"@"+run.version)+' · digest 7d91… · оператор А. Шабан · thread invoice-1048576</p></div><div class="grow"></div><div class="toolbar">'+badge(S.runStatus==="reconnecting"?"waiting":S.runStatus,S.runStatus)+'<button class="btn sm" data-action="reconnect">'+t("reconnect")+'</button><button class="btn sm danger" data-action="cancel-run">'+t("cancel_run")+"</button></div></div>"+banner+
+  '<div class="runlayout"><div class="feedwrap"><div class="feedhead"><strong>Лента · AG-UI events → UI states</strong><div class="grow"></div><button class="btn sm ghost" data-action="toggle-reasoning" aria-pressed="'+S.reasoning+'">'+t("reasoning")+'</button><button class="btn sm ghost" data-action="toggle-autoscroll" aria-pressed="'+S.autoscroll+'">'+t("autoscroll")+"</button></div>"+
+  '<div class="feed" id="feed">'+feed+"</div>"+
+  '<div class="composer"><textarea id="composer-input" placeholder="Сообщение оператору графа (chat-mode HITL)…"></textarea><button class="btn primary" data-action="send">'+t("send")+'</button><div class="hint"><span class="kbd">Enter</span> — отправить · <span class="kbd">Shift+Enter</span> — перенос</div></div></div>'+side+"</div>";
+ var f=document.getElementById("feed");if(S.autoscroll&&f)f.scrollTop=f.scrollHeight;
+}
+function renderHistory(){
+ var rows=S.runs.filter(function(r){return S.histFilter==="all"||r.status===S.histFilter;}).map(function(r){
+  var act=r.status==="waiting-hitl"||r.status==="offline-alive"?'<button class="btn sm" data-action="open-run" data-run="'+r.id+'">'+t("back")+"</button>":r.status==="failed"?'<button class="btn sm" data-action="open-run" data-run="'+r.id+'">'+t("retry")+"</button>":'<button class="btn sm ghost" data-action="open-run" data-run="'+r.id+'">'+t("open")+"</button>";
+  return "<tr><td class='num'>"+esc(r.id)+"</td><td>"+esc(r.scenario)+"</td><td class='num'>"+esc(r.version)+"</td><td>"+badge(r.status,r.status)+"</td><td>"+esc(r.operator)+"</td><td class='num'>"+esc(r.dur)+'</td><td><button class="trace" data-action="trace">↗</button></td><td>'+act+"</td></tr>";
+ }).join("");
+ var opts=["all","waiting-hitl","running","done","failed","cancelled","offline-alive"].map(function(o){return '<option value="'+o+'"'+(S.histFilter===o?" selected":"")+">"+o+"</option>";}).join("");
+ document.getElementById("view-history").innerHTML='<div class="head"><div><h1>'+t("history_h")+'</h1><p>'+t("history_p")+'</p></div><div class="grow"></div><div class="toolbar"><button class="btn sm" data-action="export-csv">Экспорт CSV</button><button class="btn sm ghost" data-action="save-filter">Сохранить фильтр</button></div></div><div class="filters"><select id="hist-filter">'+opts+'</select></div><div class="card" style="padding:0;overflow:hidden"><table class="runs"><thead><tr><th>Run ID</th><th>Сценарий</th><th>Версия</th><th>Статус</th><th>Оператор</th><th>Длительность</th><th>Трейс</th><th>Действия</th></tr></thead><tbody>'+rows+"</tbody></table></div>";
+}
+function renderStates(){
+ document.getElementById("view-states").innerHTML='<div class="head"><div><h1>'+t("states_h")+'</h1><p>'+t("states_p")+'</p></div><div class="grow"></div><div class="toolbar"><button class="btn sm" data-action="toast-demo">Показать toast</button><button class="btn sm ghost" data-action="dialog-demo">Открыть dialog</button></div></div><div class="grid states">'+
+  '<div class="card statecard"><h3>Reconnecting</h3><p>SSE потерян, восстановление по Last-Event-ID.</p><div class="banner" data-tone="warning">Реконнект. Буферизуем события, не теряем HITL-контекст.</div></div>'+
+  '<div class="card statecard"><h3>Offline-alive</h3><p>Вкладка неактивна, ран живёт на бэкенде.</p><div>'+badge("offline-alive","offline-alive")+" "+badge("done","checkpoint restored")+'</div></div>'+
+  '<div class="card statecard"><h3>Empty / no-access</h3><p>Нет доступных сценариев.</p><div class="empty"><div class="ic">∅</div><div>Сценарии не найдены</div><small>У профиля нет AD-групп для каталога. Обратитесь к администратору Keycloak/LDAP.</small></div></div>'+
+  '<div class="card statecard"><h3>Error boundary</h3><p>Локальный сбой UI без потери бэкенд-рана.</p><div class="errorb"><h3>Не удалось отрисовать компонент HITL</h3><p style="color:var(--text2)">Ран продолжает исполняться. Внешняя отправка ошибок отключена (Sentry отложен).</p><div style="display:flex;gap:8px;justify-content:center"><button class="btn sm" data-action="copy-context">Скопировать контекст</button><button class="btn sm ghost" data-action="reload-panel">Перезагрузить панель</button></div></div></div>'+
+  '<div class="card statecard"><h3>Loading / skeleton</h3><p>Первичная загрузка каталога или истории.</p><div style="display:grid;gap:8px"><div class="skeleton" style="width:80%"></div><div class="skeleton" style="width:60%"></div><div class="skeleton" style="width:90%"></div></div></div>'+
+  '<div class="card statecard"><h3>HITL danger</h3><p>Критичные расхождения / destructive hint.</p><div class="banner" data-tone="danger">Операция изменяет документ в АРМ. Требуется явное подтверждение и idempotency_key.</div><div>'+badge("danger","destructiveHint")+" "+badge("gold","idempotentHint")+'</div></div>'+
+  '<div class="card statecard"><h3>Deprecated scenario</h3><p>lifecycle: deprecated, запуск ограничен.</p><div>'+badge("deprecated","deprecated")+'</div><small style="color:var(--text2)">Отображается в истории, но не доступен для новых запусков.</small></div></div>';
+}
+function renderSettings(){
+ function sw(key,label){return '<div class="switch"><span>'+label+'</span><button class="toggle" data-action="setting-toggle" data-key="'+key+'" aria-pressed="'+S[key]+'"></button></div>';}
+ document.getElementById("view-settings").innerHTML='<div class="head"><div><h1>'+t("settings_h")+'</h1><p>'+t("settings_p")+'</p></div></div><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">'+
+  '<div class="card"><div style="font-weight:800;margin-bottom:10px">Внешний вид</div><div class="field" style="margin-bottom:10px"><label>Тема</label><select data-action="setting-select" data-key="theme"><option value="light"'+(S.theme==="light"?" selected":"")+'>Светлая</option><option value="dark"'+(S.theme==="dark"?" selected":"")+'>Тёмная</option></select></div><div class="field" style="margin-bottom:6px"><label>Плотность</label><select data-action="setting-select" data-key="density"><option value="comfort"'+(S.density==="comfort"?" selected":"")+'>Comfort</option><option value="compact"'+(S.density==="compact"?" selected":"")+'>Compact</option></select></div>'+sw("reasoning","Показывать размышления")+sw("autoscroll","Автопрокрутка ленты")+sw("reduceMotion","Уменьшить движение")+"</div>"+
+  '<div class="card"><div style="font-weight:800;margin-bottom:10px">Данные и локаль</div><div class="field" style="margin-bottom:10px"><label>Язык интерфейса</label><select data-action="setting-select" data-key="lang"><option value="ru"'+(S.lang==="ru"?" selected":"")+'>Русский (ru-RU)</option><option value="en"'+(S.lang==="en"?" selected":"")+'>English (en-US)</option></select></div><div class="field" style="margin-bottom:10px"><label>Формат чисел</label><select data-action="setting-select" data-key="numFmt"><option value="ru-RU"'+(S.numFmt==="ru-RU"?" selected":"")+'>120 000,00 ₽</option><option value="en-US"'+(S.numFmt==="en-US"?" selected":"")+'>120,000.00 RUB</option></select></div><div class="field"><label>Часовой пояс</label><select data-action="setting-select" data-key="tz"><option'+(S.tz==="Europe/Moscow"?" selected":"")+'>Europe/Moscow</option><option'+(S.tz==="Asia/Yekaterinburg"?" selected":"")+'>Asia/Yekaterinburg</option><option'+(S.tz==="UTC"?" selected":"")+'>UTC</option></select></div><div class="banner" data-tone="info" style="margin-top:10px">Локаль UI согласуется с io.locale манифестов. Финансовые значения — с единицами и точностью из контракта алгоритма.</div></div></div>';
+}
+function render(){
+ applyPrefs();renderCatalog();renderRun();renderHistory();renderStates();renderSettings();
+ document.querySelectorAll(".view").forEach(function(v){v.classList.remove("active");});
+ document.getElementById("view-"+S.view).classList.add("active");
+ document.querySelectorAll(".nav button[data-view]").forEach(function(b){b.setAttribute("aria-current",b.dataset.view===S.view);});
+ document.getElementById("nav-hitl").style.display=S.runStatus==="waiting-hitl"?"":"none";
+}
+function showView(v){S.view=v;render();}
+function setStep(name,state){S.steps=S.steps.map(function(s){return s[0]===name?[name,state]:s;});}
+function now(){return new Date().toTimeString().slice(0,8);}
+function startRun(id){
+ var sc=S.scenarios.filter(function(s){return s.id===id;})[0];if(!sc||sc.lifecycle==="deprecated")return;
+ var rid="run_"+Math.random().toString(16).slice(2,6);
+ S.runs.unshift({id:rid,scenario:sc.id,version:sc.version,status:"running",operator:"А. Шабан",dur:"00:00:00"});
+ S.currentRun=rid;S.runStatus="running";S.hitl={state:"pending",key:uuid()};
+ S.steps=[["router","active"],["ocr","future"],["extract","future"],["totals","future"],["approve","future"],["post","future"]];
+ S.messages=[{role:"system",text:"Выбран сценарий "+sc.id+"@"+sc.version+". Доступ подтверждён группой "+sc.group+". Контекст модели собран по allowlist.",time:now()}];
+ S.view="run";render();toast("info","Ран запущен · "+rid);
+ var seq=[
+  function(){setStep("router","done");setStep("ocr","active");S.messages.push({role:"tool",name:"ocr.paddle.batch@1.2.0",state:"running",body:"pages: 2\nраспознавание…",time:now()});render();},
+  function(){S.messages[S.messages.length-1]={role:"tool",name:"ocr.paddle.batch@1.2.0",state:"done",body:"pages: 2\nlayoutParsingResults: 2\nconfidence: 0.981\nartifact: source.pdf (Gateway proxy)",time:now()};setStep("ocr","done");setStep("extract","active");S.messages.push({role:"thought",text:"Сопоставляю реквизиты с мастер-данными VM4; НДС пересчитываю детерминированным алгоритмом.",time:now()});render();},
+  function(){var m={role:"agent",text:"",time:now(),streaming:true};S.messages.push(m);render();var full="Извлёк реквизиты счёта. Ниже — сравнение с источником и детерминированный расчёт итогов.",i=0;var iv=setInterval(function(){i++;m.text=full.slice(0,i);render();if(i>=full.length){clearInterval(iv);m.streaming=false;render();}},18);},
+  function(){setStep("extract","done");setStep("totals","active");S.messages.push({role:"tool",name:"finance.invoice.totals@1.3.0",state:"running",badge:"sandbox · pure",body:"execution: runsc / --network none\nвычисление…",time:now()});render();},
+  function(){S.messages[S.messages.length-1]={role:"tool",name:"finance.invoice.totals@1.3.0",state:"done",badge:"sandbox · pure",body:"execution: runsc / --network none\ninput_hash: sha256:3fa4…\noutput: { subtotal: 120000.00, vat: 20000.00, total: 140000.00, currency: RUB }",time:now()};setStep("totals","done");setStep("approve","waiting");S.messages.push({role:"hitl"});S.runStatus="waiting-hitl";render();toast("warning","HITL: требуется решение оператора");}
+ ];
+ var k=0;(function next(){if(k<seq.length){seq[k++]();setTimeout(next,1100);}})();
+}
+function approve(){
+ if(S.hitl.state!=="pending")return;
+ var gate=document.getElementById("gate-check");
+ if(gate&&!gate.checked){var g=document.getElementById("gate");g.classList.add("error");toast("warning","Подтвердите проверку расхождений");setTimeout(function(){g.classList.remove("error");},600);return;}
+ S.hitl.state="locked";render();toast("info","Утверждение зафиксировано · idempotency_key="+S.hitl.key.slice(0,8));
+ setTimeout(function(){S.hitl.state="approved";S.runStatus="running";setStep("approve","done");setStep("post","active");S.messages.push({role:"tool",name:"arm.create_document@2.0.0",state:"running",badge:"side-effect · mTLS",body:"проведение в АРМ…",time:now()});render();
+  setTimeout(function(){S.messages[S.messages.length-1]={role:"tool",name:"arm.create_document@2.0.0",state:"done",badge:"side-effect · mTLS",body:"doc_id: ARM-1048576\nidempotency_key: "+S.hitl.key.slice(0,8)+"…\nэффект: ровно один (дедуп)",time:now()};setStep("post","done");S.runStatus="done";S.messages.push({role:"system",text:"Документ проведён в АРМ ровно один раз по mTLS. Эффект идемпотентен.",time:now()});var r=S.runs.filter(function(x){return x.id===S.currentRun;})[0];if(r)r.status="done";render();toast("success","Ран завершён · документ проведён");},1400);
+ },900);
+}
+function reject(){S.hitl.state="rejected";S.runStatus="failed";setStep("approve","done");var r=S.runs.filter(function(x){return x.id===S.currentRun;})[0];if(r)r.status="failed";S.messages.push({role:"system",text:"Оператор отклонил форму. Side-effect нода не исполнена.",time:now()});render();toast("danger","Форма отклонена · эффект не применён");}
+function reconnect(){
+ var prev=S.runStatus;S.runStatus="reconnecting";setConn("reconnecting");render();
+ setTimeout(function(){setConn("online");S.runStatus=prev;S.messages.push({role:"system",text:"Восстановлено из снапшота чекпоинта и живого хвоста по Last-Event-ID, без дублей (дедуп по Stream ID).",time:now()});render();toast("success","Соединение восстановлено · без потери событий");},1900);
+}
+document.addEventListener("click",function(e){
+ var el=e.target.closest("[data-action]");if(!el)return;var a=el.dataset.action;
+ if(a==="nav")showView(el.dataset.view);
+ else if(a==="theme"){S.theme=S.theme==="dark"?"light":"dark";store.set("theme",S.theme);render();}
+ else if(a==="density"){S.density=S.density==="compact"?"comfort":"compact";store.set("density",S.density);render();}
+ else if(a==="start-run")startRun(el.dataset.scenario);
+ else if(a==="open-run"){S.currentRun=el.dataset.run;var r=S.runs.filter(function(x){return x.id===S.currentRun;})[0];S.runStatus=r?r.status:"done";S.view="run";render();}
+ else if(a==="approve")approve();
+ else if(a==="reject")openDialog("Отклонить форму?","Side-effect нода не будет исполнена. Ран завершится со статусом failed.","reject");
+ else if(a==="cancel-run")openDialog("Отменить ран?","Ран будет остановлен; чекпоинты сохранятся в PostgreSQL.","cancel");
+ else if(a==="close-dialog")closeDialog();
+ else if(a==="reconnect")reconnect();
+ else if(a==="toggle-reasoning"){S.reasoning=!S.reasoning;store.set("reasoning",S.reasoning);render();}
+ else if(a==="toggle-autoscroll"){S.autoscroll=!S.autoscroll;store.set("autoscroll",S.autoscroll);render();}
+ else if(a==="send"){var inp=document.getElementById("composer-input");var v=inp.value.trim();if(!v)return;S.messages.push({role:"user",text:v,time:now()});S.messages.push({role:"system",text:"Комментарий принят (chat-mode). Следующий LLM-узел учтёт фидбек при перегенерации.",time:now()});render();toast("info","Сообщение отправлено");}
+ else if(a==="setting-toggle"){var k=el.dataset.key;S[k]=!S[k];store.set(k,S[k]);render();}
+ else if(a==="toast-demo")toast("success","Демонстрация уведомления");
+ else if(a==="dialog-demo")openDialog("Подтверждение","Это действие может привести к побочному эффекту.","demo");
+ else if(a==="export-csv"){var csv="run_id,scenario,version,status,operator,duration\n"+S.runs.map(function(r){return [r.id,r.scenario,r.version,r.status,r.operator,r.dur].join(",");}).join("\n");var blob=new Blob([csv],{type:"text/csv"});var url=URL.createObjectURL(blob);var link=document.createElement("a");link.href=url;link.download="runs.csv";link.click();URL.revokeObjectURL(url);toast("success","Экспорт CSV выполнен");}
+ else if(a==="save-filter"){store.set("histFilter",S.histFilter);toast("info","Фильтр сохранён");}
+ else if(a==="copy-context")toast("info","Контекст скопирован (user/run/trace/last event)");
+ else if(a==="reload-panel"){render();toast("info","Панель перерисована");}
+ else if(a==="download")toast("info","Скачивание через Gateway proxy (демо)");
+ else if(a==="trace")toast("info","Переход в Langfuse: langfuse.corp.example.com (конфигурируемый URL, демо)");
+});
+document.getElementById("dlg-confirm").addEventListener("click",function(){
+ var a=S.dlgAction;closeDialog();
+ if(a==="reject")reject();
+ else if(a==="cancel"){S.runStatus="cancelled";var r=S.runs.filter(function(x){return x.id===S.currentRun;})[0];if(r)r.status="cancelled";S.messages.push({role:"system",text:"Ран отменён оператором. Чекпоинты сохранены.",time:now()});render();toast("warning","Ран отменён");}
+ else toast("info","Действие подтверждено");
+});
+document.addEventListener("change",function(e){
+ var el=e.target.closest("[data-action='setting-select']");
+ if(el){S[el.dataset.key]=el.value;store.set(el.dataset.key,el.value);render();return;}
+ if(e.target.id==="hist-filter"){S.histFilter=e.target.value;renderHistory();}
+});
+document.addEventListener("keydown",function(e){
+ if(e.key==="Escape")closeDialog();
+ if(e.key==="Enter"&&!e.shiftKey&&e.target.id==="composer-input"){e.preventDefault();var b=document.querySelector("[data-action='send']");if(b)b.click();}
+});
+S.histFilter=store.get("histFilter","all");
+render();
+})();
+</script>
 </body>
 </html>
