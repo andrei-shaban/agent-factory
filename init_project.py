@@ -1,30 +1,28 @@
+# init_project.py
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-init_project.py — Единая точка инициализации проекта
-Production Blueprint v5.3.1. — Фабрика агентов и алгоритмов
+Единая точка инициализации «Фабрики агентов и алгоритмов» (SSOT v5.3.1).
 
-Объединяет:
-  1. Генерацию секретов для ВМ №1 и ВМ №2
-  2. Рендеринг конфигураций (Keycloak realm, Redis, SeaweedFS S3)
-  3. Синхронизацию общих ключей между ВМ (GATEWAY_DB_PASSWORD, S3_*, LANGFUSE_*)
+Роль: готовит артефакты, которые поставляются в контейнеры отдельно от образов
+(принцип автономности артефактов, §1): секреты .env, отрендеренные конфиги
+(Keycloak realm, nginx, Redis, SeaweedFS S3) и лёгкий индекс сценариев
+scenarios.json для периметра (§3.7.1). Общие ключи синхронизируются ВМ №1 → ВМ №2.
+
+Ключевые ограничения:
+  • пароли ролей PostgreSQL и пользователя ClickHouse применяются init-скриптами
+    только при пустом томе данных — после --rotate тома нужно пересоздать;
+  • API-ключи Langfuse создаются в UI и скриптом не фабрикуются;
+  • производные от BASE_DOMAIN значения не сохраняются в .env независимо.
 
 Запуск:
   python init_project.py            # инициализация; установленные пароли сохраняются
-  python init_project.py --rotate   # принудительная ротация всех генерируемых секретов
-
-ВАЖНО о ротации:
-  Пароли ролей PostgreSQL и пользователя ClickHouse применяются init-скриптами
-  ТОЛЬКО при пустом томе данных. После --rotate тома нужно пересоздать,
-  иначе сервисы получат отказ аутентификации (Prisma P1000 / SCRAM failed).
-
-Пути:
-  <корень>/vm1  — периметр, шлюзы, observability
-  <корень>/vm2  — вычисления, песочницы, данные агентов
+  python init_project.py --rotate   # принудительная ротация генерируемых секретов
 """
 
 import argparse
 import base64
+import hashlib
 import json
 import re
 import secrets
@@ -42,26 +40,19 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-# ==============================================================================
-# ПУТИ
-# ==============================================================================
 BASE_DIR = Path(__file__).parent.resolve()
 VM1_DIR = BASE_DIR / "vm1"
 VM2_DIR = BASE_DIR / "vm2"
+MANIFESTS_DIR = VM2_DIR / "manifests"
+SCENARIOS_INDEX_PATH = VM1_DIR / "rendered" / "scenarios.json"
 
-# ==============================================================================
-# АЛФАВИТЫ ДЛЯ ГЕНЕРАЦИИ СЕКРЕТОВ
-# ==============================================================================
-# URL-unreserved символы (RFC 3986): ALPHA / DIGIT / "-" / "_".
-# Ни один из них не требует percent-encoding в connection strings (PostgreSQL,
-# Redis, S3), не ломает SQL-литералы в init-скриптах и ACL-правила Redis.
-# 64 символа × 32 позиции ≈ 192 бита энтропии.
+# URL-unreserved символы (RFC 3986): не требуют percent-encoding в connection
+# strings, не ломают SQL-литералы и ACL-правила Redis.
 ALPHABET_URLSAFE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
 ALPHABET_ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 ALPHABET_UPPER_ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 ALPHABET_ACL = ALPHABET_ALNUM
 
-# Файлы для рендеринга
 VM1_RENDER_FILES = [
     ("keycloak/realm-export.json", "rendered/realm-export.json"),
     ("nginx/nginx.conf", "rendered/nginx.conf"),
@@ -74,13 +65,10 @@ VM2_RENDER_FILES = [
     ("seaweedfs/s3.json", "rendered/seaweedfs/s3.json"),
 ]
 
-# Ключи Langfuse создаются в UI и НЕ генерируются скриптом.
 LANGFUSE_UI_KEYS = ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")
 LANGFUSE_PLACEHOLDERS = {"LANGFUSE_PUBLIC_KEY": "pk-lf-...", "LANGFUSE_SECRET_KEY": "sk-lf-..."}
 
-# ==============================================================================
-# ЦВЕТА (работает и в PowerShell, и в cmd, и в bash)
-# ==============================================================================
+
 class C:
     RED = "\033[0;31m"
     GREEN = "\033[0;32m"
@@ -106,9 +94,6 @@ def log_step(msg: str) -> None:
     print(f"\n{C.BLUE}{C.BOLD}▶ {msg}{C.NC}")
 
 
-# ==============================================================================
-# ГЕНЕРАЦИЯ СЕКРЕТОВ
-# ==============================================================================
 def gen_32_pass() -> str:
     """Пароль для БД/сервисов: только URL-unreserved символы, 32 позиции."""
     return "".join(secrets.choice(ALPHABET_URLSAFE) for _ in range(32))
@@ -136,11 +121,7 @@ _PLACEHOLDER_RE = re.compile(r"^<[^<>]*>$")
 
 
 def is_placeholder(value: str) -> bool:
-    """
-    Любая незаполненная заготовка шаблона, а не только <CHANGE_ME...>.
-    Покрывает <64_BYTE_RANDOM>, <RANDOM_SALT>, <32_BYTE_RANDOM_BASE64>,
-    <SEAWEED_S3_KEY>, <SEAWEED_S3_SECRET>, <CHANGE_ME_FROM_KEYCLOAK_CLIENT> и т.п.
-    """
+    """Любая незаполненная заготовка шаблона, а не только <CHANGE_ME...>."""
     v = (value or "").strip()
     if not v:
         return True
@@ -164,11 +145,7 @@ def configured_value(existing: Dict[str, str], key: str, rotate: bool = False) -
 
 
 def urlencode_pairs(secrets_map: Dict[str, str]) -> Dict[str, str]:
-    """
-    URL-encoded пары для connection strings.
-    Для сгенерированных паролей кодирование не требуется (алфавит URL-unreserved),
-    но пары сохраняются для совместимости с compose и для унаследованных значений.
-    """
+    """URL-encoded пары для connection strings (совместимость с compose)."""
     mapping = {
         "CLICKHOUSE_PASSWORD_URLENCODED": "CLICKHOUSE_PASSWORD",
         "REDIS_LANGFUSE_ACL_PASSWORD_URLENCODED": "REDIS_LANGFUSE_ACL_PASSWORD",
@@ -187,34 +164,25 @@ def build_vm1_secrets(existing: Optional[Dict[str, str]] = None, rotate: bool = 
     """Секреты ВМ №1: установленные сохраняются, отсутствующие генерируются."""
     existing = existing or {}
     generated = {
-        # PostgreSQL Auth & Observability
         "POSTGRES_AUTH_PASSWORD": gen_32_pass(),
-        # Keycloak (Keycloak 26+ использует KC_BOOTSTRAP_ADMIN_*)
-        "KEYCLOAK_ADMIN_PASSWORD": gen_32_pass(),  # Legacy (Keycloak < 26)
-        "KC_BOOTSTRAP_ADMIN_PASSWORD": gen_32_pass(),  # Keycloak 26+
+        "KEYCLOAK_ADMIN_PASSWORD": gen_32_pass(),
+        "KC_BOOTSTRAP_ADMIN_PASSWORD": gen_32_pass(),
         "KEYCLOAK_DB_PASSWORD": gen_32_pass(),
-        # oauth2-proxy
         "OAUTH2_PROXY_CLIENT_SECRET": gen_32_pass(),
         "OAUTH2_PROXY_COOKIE_SECRET": gen_alnum(32),
-        # Redis Langfuse
         "REDIS_LANGFUSE_PASSWORD": gen_32_pass(),
         "REDIS_LANGFUSE_ACL_PASSWORD": gen_32_pass(),
-        # ClickHouse
         "CLICKHOUSE_PASSWORD": gen_32_pass(),
-        # Langfuse
         "LANGFUSE_DB_PASSWORD": gen_32_pass(),
         "LANGFUSE_NEXTAUTH_SECRET": gen_base64(64),
         "LANGFUSE_SALT": gen_base64(32),
         "LANGFUSE_ENCRYPTION_KEY": gen_hex(32),
-        # Langfuse UI — OIDC-федерация через Keycloak (F2)
         "AUTH_CUSTOM_CLIENT_SECRET": gen_32_pass(),
-        # Общие ключи (синхронизируются с ВМ №2)
         "REDIS_FACTORY_ACL_PASSWORD": gen_acl_password(),
         "GATEWAY_DB_PASSWORD": gen_32_pass(),
         "S3_ACCESS_KEY": gen_alnum(20, upper_only=True),
         "S3_SECRET_KEY": gen_alnum(40),
     }
-
     result = {
         key: (configured_value(existing, key, rotate) or value)
         for key, value in generated.items()
@@ -228,10 +196,7 @@ def build_vm2_secrets(
     existing: Optional[Dict[str, str]] = None,
     rotate: bool = False,
 ) -> Dict[str, str]:
-    """
-    Секреты ВМ №2. Общие ключи берутся из ВМ №1 (параметр shared).
-    API-ключи Langfuse НЕ фабрикуются — только из UI (или плейсхолдер).
-    """
+    """Секреты ВМ №2; общие ключи берутся из ВМ №1, ключи Langfuse — только из UI."""
     existing = existing or {}
     generated = {
         "POSTGRES_RUNTIME_PASSWORD": gen_32_pass(),
@@ -241,13 +206,11 @@ def build_vm2_secrets(
         "CORP_PG_PASSWORD": gen_32_pass(),
         "SEAWEEDFS_FILER_SIGNING_KEY": gen_hex(32),
     }
-
     result = {
         key: (configured_value(existing, key, rotate) or value)
         for key, value in generated.items()
     }
 
-    # Общие ключи: ВМ №1 авторитетна; иначе сохраняем установленное; иначе генерируем.
     for key, fallback in {
         "GATEWAY_DB_PASSWORD": gen_32_pass(),
         "REDIS_FACTORY_ACL_PASSWORD": gen_acl_password(),
@@ -256,7 +219,6 @@ def build_vm2_secrets(
     }.items():
         result[key] = shared.get(key) or configured_value(existing, key, rotate) or fallback
 
-    # API-ключи Langfuse: только реальные значения из UI, без фабикации.
     for key in LANGFUSE_UI_KEYS:
         candidate = shared.get(key) or existing.get(key, "")
         result[key] = candidate if not is_placeholder(candidate) else LANGFUSE_PLACEHOLDERS[key]
@@ -284,11 +246,9 @@ def update_env_file(
         log_error(f"Файл не найден: {env_path}")
         return 0
 
-    # Резервная копия: vm1/.env -> vm1/.env.bak (в .gitignore)
     backup_path = env_path.with_name(env_path.name + ".bak")
     shutil.copy2(env_path, backup_path)
 
-    # utf-8-sig: снимаем BOM, если он был, и пишем чистый UTF-8 без BOM.
     original_content = env_path.read_text(encoding="utf-8-sig")
     pattern = re.compile(r"^([A-Z0-9_]+)=(.*)$")
     remove_keys = remove_keys or set()
@@ -325,9 +285,6 @@ def update_env_file(
     return replaced_count
 
 
-# ==============================================================================
-# РЕНДЕРИНГ КОНФИГУРАЦИЙ
-# ==============================================================================
 def load_env(env_path: Path) -> Dict[str, str]:
     """Загружает .env в словарь (BOM-safe)."""
     if not env_path.exists():
@@ -336,7 +293,6 @@ def load_env(env_path: Path) -> Dict[str, str]:
 
     env_vars: Dict[str, str] = {}
     pattern = re.compile(r"^([A-Z0-9_]+)=(.*)$")
-
     for line in env_path.read_text(encoding="utf-8-sig").splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
@@ -347,7 +303,6 @@ def load_env(env_path: Path) -> Dict[str, str]:
             if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
                 value = value[1:-1]
             env_vars[match.group(1)] = value
-
     return env_vars
 
 
@@ -389,7 +344,6 @@ def render_file(
         try:
             data = json.loads(rendered)
             cleaned = clean_json_keys(data)
-
             if s3_iam_only:
                 identities = []
                 for identity in cleaned.get("identities", []):
@@ -408,8 +362,7 @@ def render_file(
                     identities.append(rendered_identity)
                 cleaned = {"identities": identities}
                 rendered = json.dumps(cleaned, ensure_ascii=False, indent=2)
-
-            json.loads(rendered)  # валидация итога
+            json.loads(rendered)
         except json.JSONDecodeError as e:
             log_error(f"Ошибка JSON в {src_path}: {e}")
             return False
@@ -418,9 +371,84 @@ def render_file(
     return True
 
 
-# ==============================================================================
-# ИНИЦИАЛИЗАЦИЯ ВМ
-# ==============================================================================
+def generate_scenarios_index() -> int:
+    """
+    Лёгкий индекс сценариев для SPA (§3.7.1): vm2/manifests -> vm1/rendered/scenarios.json.
+    Полный манифест в индекс не попадает; digest файла — для аудита исполненной версии.
+    """
+    MANIFESTS_DIR.mkdir(parents=True, exist_ok=True)
+
+    try:
+        import yaml
+    except ImportError:
+        log_error("Для чтения манифестов требуется PyYAML: python -m pip install pyyaml")
+        sys.exit(1)
+
+    entries = []
+    seen = set()
+    files = sorted(
+        p for p in MANIFESTS_DIR.rglob("*")
+        if p.is_file() and p.suffix.lower() in {".yaml", ".yml", ".json"}
+    )
+
+    for path in files:
+        raw = path.read_bytes()
+        try:
+            doc = yaml.safe_load(raw.decode("utf-8-sig"))
+        except (UnicodeDecodeError, yaml.YAMLError) as exc:
+            log_error(f"Манифест не читается: {path} ({exc})")
+            sys.exit(1)
+
+        if not isinstance(doc, dict) or doc.get("kind") != "scenario":
+            continue
+
+        missing = [k for k in ("id", "version", "access_group", "lifecycle") if not doc.get(k)]
+        if missing:
+            log_error(f"В манифесте {path} отсутствуют поля: {', '.join(missing)}")
+            sys.exit(1)
+
+        pair = (doc["id"], str(doc["version"]))
+        if pair in seen:
+            log_error(f"Дубликат immutable-пары (id, version): {pair[0]}@{pair[1]}")
+            sys.exit(1)
+        seen.add(pair)
+
+        nodes = (doc.get("composition") or {}).get("nodes") or []
+        hitl_forms = sorted({
+            n["form"] for n in nodes
+            if isinstance(n, dict) and n.get("type") == "hitl" and n.get("form")
+        })
+
+        entry = {
+            "id": doc["id"],
+            "version": str(doc["version"]),
+            "access_group": doc["access_group"],
+            "lifecycle": doc["lifecycle"],
+            "description": doc.get("description", ""),
+            "when_to_use": doc.get("when_to_use", ""),
+            "when_not_to_use": doc.get("when_not_to_use", ""),
+            "trigger_mode": (doc.get("trigger") or {}).get("mode", ""),
+            "requires_model_profiles": (doc.get("requires") or {}).get("model_profiles") or [],
+            "hitl_forms": hitl_forms,
+            "digest": "sha256:" + hashlib.sha256(raw).hexdigest(),
+        }
+        if doc.get("supersedes"):
+            entry["supersedes"] = doc["supersedes"]
+        entries.append(entry)
+
+    entries.sort(key=lambda e: (e["id"], e["version"]))
+    SCENARIOS_INDEX_PATH.parent.mkdir(parents=True, exist_ok=True)
+    SCENARIOS_INDEX_PATH.write_text(
+        json.dumps({"scenarios": entries}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    if not entries:
+        log_warn(f"Каталог {MANIFESTS_DIR} не содержит манифестов сценариев — индекс пуст")
+    return len(entries)
+
+
 def init_vm1(rotate: bool = False) -> Dict[str, str]:
     """Инициализация ВМ №1; возвращает общие ключи для синхронизации ВМ №2."""
     log_step("Инициализация ВМ №1 (периметр, observability)")
@@ -441,37 +469,34 @@ def init_vm1(rotate: bool = False) -> Dict[str, str]:
     except ValueError as exc:
         log_error(str(exc))
         sys.exit(1)
-    generated = build_vm1_secrets(existing, rotate=rotate)
 
+    generated = build_vm1_secrets(existing, rotate=rotate)
     new_secrets = dict(existing)
     new_secrets["BASE_DOMAIN"] = base_domain
     new_secrets.update(generated)
 
-    # S3-эндпоинт: имя контейнера совпадает с SAN сертификата SeaweedFS.
-    # Литерал ${VM2_HOST_IP} внутри значения .env Compose не раскрывает.
+    # Имя контейнера совпадает с SAN сертификата SeaweedFS; литерал ${VM2_HOST_IP}
+    # внутри значения .env Compose не раскрывает.
     new_secrets["LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT"] = (
         configured_value(existing, "LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT")
         or "https://seaweedfs-s3:8333"
     )
-
     new_secrets.update(urlencode_pairs(new_secrets))
-    public_values = public_urls(base_domain)
-    remove_derived = derived_env_keys()
 
-    replaced = update_env_file(env_path, new_secrets, remove_keys=remove_derived)
+    public_values = public_urls(base_domain)
+    replaced = update_env_file(env_path, new_secrets, remove_keys=derived_env_keys())
+
     if rotate:
         log_info(f"Ротация секретов ВМ №1 выполнена; обновлено {replaced} значений")
     else:
         log_info(f"Установленные пароли сохранены; инициализировано/синхронизировано {replaced} значений")
 
-    # Рендеринг конфигов
     log_info("Рендеринг конфигураций ВМ №1...")
     env_vars = load_env(env_path)
     env_vars.update(public_values)
     env_vars["FACTORY_CORS_ORIGIN"] = f"https://factory.{base_domain}"
 
-    required = ["OAUTH2_PROXY_CLIENT_SECRET"]
-    missing = [v for v in required if not env_vars.get(v)]
+    missing = [v for v in ["OAUTH2_PROXY_CLIENT_SECRET"] if not env_vars.get(v)]
     if missing:
         log_error(f"Отсутствуют переменные в vm1/.env: {', '.join(missing)}")
         sys.exit(1)
@@ -508,7 +533,6 @@ def init_vm1(rotate: bool = False) -> Dict[str, str]:
         if not is_placeholder(value):
             shared_keys[key] = value
     shared_keys["BASE_DOMAIN"] = base_domain
-
     return shared_keys
 
 
@@ -528,8 +552,8 @@ def init_vm2(shared: Dict[str, str], rotate: bool = False) -> None:
 
     existing = load_env(env_path)
     base_domain = normalize_base_domain(shared.get("BASE_DOMAIN") or existing.get("BASE_DOMAIN", ""))
-    generated = build_vm2_secrets(shared, existing, rotate=rotate)
 
+    generated = build_vm2_secrets(shared, existing, rotate=rotate)
     new_secrets = dict(existing)
     new_secrets["BASE_DOMAIN"] = base_domain
     new_secrets.update(generated)
@@ -538,8 +562,6 @@ def init_vm2(shared: Dict[str, str], rotate: bool = False) -> None:
         if shared.get(key):
             new_secrets[key] = shared[key]
 
-    # Информационные URL собираются из уже разрешённых значений,
-    # чтобы в .env не оставались нераскрываемые литералы ${...}.
     worker_db_user = new_secrets.get("WORKER_DB_USER") or "factory_worker"
     new_secrets["WORKER_POSTGRES_URL"] = (
         f"postgresql://{worker_db_user}:{new_secrets['WORKER_DB_PASSWORD']}"
@@ -549,7 +571,6 @@ def init_vm2(shared: Dict[str, str], rotate: bool = False) -> None:
         f"rediss://agui_svc:{new_secrets['REDIS_FACTORY_ACL_PASSWORD']}"
         f"@redis-factory:6379/0?ssl_ca_certs=/etc/certs/corp-ca.crt"
     )
-    derived_values = public_urls(base_domain)
     new_secrets["SEAWEED_S3_ENDPOINT"] = (
         configured_value(existing, "SEAWEED_S3_ENDPOINT") or "https://seaweedfs-s3:8333"
     )
@@ -557,24 +578,17 @@ def init_vm2(shared: Dict[str, str], rotate: bool = False) -> None:
         configured_value(existing, "POSTGRES_BACKUP_S3_ENDPOINT") or "https://seaweedfs-s3:8333"
     )
     new_secrets.setdefault("SANDBOX_DOCKER_SOCKET", "/run/user/1000/docker.sock")
-
     new_secrets.update(urlencode_pairs(new_secrets))
 
-    replaced = update_env_file(
-        env_path,
-        new_secrets,
-        remove_keys=derived_env_keys(),
-    )
+    replaced = update_env_file(env_path, new_secrets, remove_keys=derived_env_keys())
     log_info(f"Секреты ВМ №2 обработаны; обновлено {replaced} значений")
 
     synced = [k for k in shared.keys() if k in new_secrets and shared[k] == new_secrets[k]]
     if synced:
         log_info(f"  🔗 Синхронизировано из ВМ №1: {', '.join(sorted(synced))}")
 
-    # Рендеринг конфигов
     log_info("Рендеринг конфигураций ВМ №2...")
     env_vars = load_env(env_path)
-
     required = [
         "REDIS_FACTORY_PASSWORD",
         "REDIS_FACTORY_ACL_PASSWORD",
@@ -611,12 +625,10 @@ def init_vm2(shared: Dict[str, str], rotate: bool = False) -> None:
 
     log_info(f"ВМ №2 готова: {success_count} файлов отрендерено")
 
-    # Проверка сокета песочниц
     sandbox_socket = env_vars.get("SANDBOX_DOCKER_SOCKET", "").strip()
     if sandbox_socket and not sandbox_socket.startswith("/"):
         log_error("SANDBOX_DOCKER_SOCKET must be an absolute host path")
         sys.exit(1)
-
     if sandbox_socket:
         if sys.platform.startswith("linux") and not Path(sandbox_socket).exists():
             log_warn("Sandbox socket отсутствует на хосте; поднимите выделенный rootless dockerd перед использованием песочниц")
@@ -625,10 +637,8 @@ def init_vm2(shared: Dict[str, str], rotate: bool = False) -> None:
     else:
         log_warn("SANDBOX_DOCKER_SOCKET не задан; создание песочниц недоступно")
 
-    # GPU: адрес должен резолвиться, маршрут не выдумывается
     gpu_endpoint = env_vars.get("GPU_ENDPOINT_URL", "").strip()
     gpu_node_ip = env_vars.get("GPU_NODE_IP", "").strip()
-
     if gpu_node_ip:
         try:
             import ipaddress
@@ -653,9 +663,6 @@ def init_vm2(shared: Dict[str, str], rotate: bool = False) -> None:
                 log_warn(f"GPU endpoint host {gpu_host} здесь не резолвится; маршрут должен обеспечить GPU-узел/сеть")
 
 
-# ==============================================================================
-# MAIN
-# ==============================================================================
 def main() -> int:
     parser = argparse.ArgumentParser(description="Инициализация проекта «Фабрика агентов и алгоритмов»")
     parser.add_argument(
@@ -680,6 +687,9 @@ def main() -> int:
     try:
         shared = init_vm1(rotate=args.rotate)
         init_vm2(shared, rotate=args.rotate)
+
+        scenarios_count = generate_scenarios_index()
+        log_info(f"Индекс сценариев: vm1/rendered/scenarios.json ({scenarios_count} сценариев)")
 
         network = subprocess.run(
             ["docker", "network", "inspect", "factory-cross-vm"],

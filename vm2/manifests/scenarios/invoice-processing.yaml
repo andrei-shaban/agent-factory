@@ -1,0 +1,68 @@
+# vm2/manifests/scenarios/invoice-processing.yaml
+# Манифест эталонного сценария. Источник контракта — SSOT §3.7.4 (Production
+# Blueprint v5.3.1). Читается воркером через bind-mount (in-memory индекс) и
+# генератором init_project.py для лёгкого индекса scenarios.json (§3.7.1).
+# Пара (id, version) immutable: любое изменение — только новой версией.
+
+id: invoice-processing
+version: 2.2.0
+kind: scenario
+owner: andrei-shaban
+lifecycle: active
+access_group: fab-accounting
+
+description: Обработка входящего счёта до проведения в учётной системе с возможностью коррекции извлечения.
+when_to_use: поток входящих счетов в PDF/сканах
+when_not_to_use: договоры, служебные записки
+
+trigger:
+  mode: operator
+
+graph: graph.py:build
+state: schemas/state.json
+
+composition:
+  nodes:
+    - id: ocr
+      type: tool
+      ref: ocr.paddle.batch@1.2.0
+    - id: extract
+      type: llm
+      output: schemas/extract.json
+    - id: review
+      type: hitl
+      mode: edit
+      form: a2ui/editable-draft
+      resume: schemas/review_feedback.json
+    - id: post
+      type: algorithm
+      ref: arm.create_document@2.0.0
+  edges:
+    - from: ocr
+      to: extract
+    - from: extract
+      to: review
+    - from: review
+      to: post
+      if: 'state.review_action == "approve"'
+    - from: review
+      to: extract
+      if: 'state.review_action == "modify"'
+
+requires:
+  model_profiles: ["local-reasoning-70b", "local-coder-32b"]
+  corp: [vm4.read, arm.write]
+  tools: [ocr.paddle.batch]
+
+sla:
+  hitl_horizon_days: 30
+  max_run_minutes: 60
+
+policy_lint:
+  side_effect_requires_hitl: true
+  side_effect_requires_idempotency: true
+
+audit:
+  points: [hitl, corp-access, model-selection]
+
+trace_tags: [invoice, accounting]

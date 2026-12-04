@@ -1,8 +1,15 @@
 # vm2/docker-compose.yml
+# Контекст: оркестрация узла ВМ №2 (вычисления, песочницы, данные агентов).
+# Worker исполняет графы LangGraph из того же образа, что и Gateway ВМ №1
+# (Single Image, разные entrypoints). Манифесты сценариев/алгоритмов поставляются
+# как артефакты через bind-mount (read-only) и читаются воркером напрямую —
+# источник in-memory индекса и генерации scenarios.json для периметра (SSOT §3.7.1).
+# Код, конфиги, сертификаты и генерируемые артефакты — отдельно от образа (§1).
+# Сеть cross-vm — внешняя (общая с ВМ №1 на dev-стенде одного хоста).
+
 name: factory-vm2
 
 services:
-
   worker:
     image: factory/gateway:1.0.0
     container_name: vm2-worker
@@ -37,6 +44,7 @@ services:
       SANDBOX_MEMORY_LIMIT: ${SANDBOX_MEMORY_LIMIT:-4g}
       SANDBOX_PIDS_LIMIT: ${SANDBOX_PIDS_LIMIT:-256}
       SANDBOX_TIMEOUT: ${SANDBOX_TIMEOUT:-300}
+      MANIFESTS_PATH: ${MANIFESTS_PATH:-/app/manifests}
       WHEEL_CACHE_HOST_PATH: ${WHEEL_CACHE_HOST_PATH:-/srv/factory/wheel-cache}
       SANDBOX_RUNS_HOST_PATH: ${SANDBOX_RUNS_HOST_PATH:-/srv/factory/runs}
       TOOLSET_IMAGE_EXCEL: ${TOOLSET_IMAGE_EXCEL:-factory/toolset-excel:1.0.0}
@@ -62,6 +70,7 @@ services:
       - ../certs/ca/corp-ca.crt:/etc/certs/ca.crt:ro
       - ../certs/ca/corp-ca.crt:/etc/redis/tls/ca.crt:ro
       - ./worker:/app/worker:ro
+      - ./manifests:/app/manifests:ro
       - ${WHEEL_CACHE_HOST_PATH:-/srv/factory/wheel-cache}:/app/wheel-cache:ro
       - ${SANDBOX_RUNS_HOST_PATH:-/srv/factory/runs}:/srv/factory/runs
       - worker-tmp:/app/tmp

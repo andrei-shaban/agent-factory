@@ -4,7 +4,8 @@
 # и генерируемые артефакты поставляются отдельно через bind-mount (принцип
 # автономности артефактов, SSOT §1). Конфиги nginx/realm берутся из rendered/
 # (подстановка BASE_DOMAIN). Статика SPA и индекс scenarios.json подаются в корень
-# nginx. Сеть cross-vm — внешняя (общая с ВМ №2 на dev-стенде одного хоста).
+# nginx. Gateway проксирует артефакты из SeaweedFS ВМ №2 — браузер ходит только
+# на ВМ №1. Сеть cross-vm — внешняя (общая с ВМ №2 на dev-стенде одного хоста).
 
 name: factory-vm1
 
@@ -425,6 +426,9 @@ services:
       BASE_DOMAIN: ${BASE_DOMAIN}
       FACTORY_CORS_ORIGIN: https://factory.${BASE_DOMAIN}
       LANGFUSE_HOST: http://langfuse-web:3000
+      SEAWEED_S3_ENDPOINT: ${SEAWEED_S3_ENDPOINT:-https://seaweedfs-s3:8333}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
       SSL_CERT_FILE: /run/certs/ca.crt
       REQUESTS_CA_BUNDLE: /run/certs/ca.crt
       TZ: ${TZ:-Asia/Yekaterinburg}
