@@ -36,3 +36,4 @@ vm1/pypiserver/packages/
 __pycache__/
 *.pyc
 *.pyo
+/loc-git/

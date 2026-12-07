@@ -1,19 +1,24 @@
 # vm2/worker/app/tasks.py
 """
-TaskIQ Tasks — точки входа Worker.
-Production Blueprint v5.3.1. — ВМ №2
+TaskIQ Tasks — точки входа Worker (ВМ №2).
 
-Пауза детектится по __interrupt__ в результате ainvoke.
-Актуальный interrupt_id сразу пишется в runs. Терминальный статус
-освобождает thread_locks. Снапшот для реконнекта — из чекпоинта.
-Heartbeat держит thread_locks живым при длительных HITL-паузах.
+Роль: приём задач запуска/возобновления графа, ведение статуса в реестре ранов,
+lease-heartbeat на время долгих HITL-пауз, публикация снапшота для реконнекта
+и исполнение инструментов в песочнице.
 
-Интеграция с Langfuse (§5.5):
-  - user_id пробрасывается в graph_registry для атрибута трейса.
-  - trace_id генерируется в registry из run_id (детерминированно).
+Контроль доступа (SSOT §3.7.2, §5.6, §5.7): индекс манифестов строится при
+старте воркера; сценарий проверяется детерминированно по группам пользователя
+до сборки контекста модели. Отказ завершает ран статусом FAILED, причина и
+группы фиксируются в записи рана, в ленту уходит RUN_ERROR. Граф не запускается.
+
+Пауза детектится по ключу __interrupt__ в результате ainvoke (именно его
+возвращает LangGraph при interrupt()); селектор берёт актуальный
+interrupt_id из состояния рана. Терминальный статус освобождает thread_locks.
+trace_id генерируется в registry из run_id.
 """
 
 import asyncio
+import json
 from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, Optional
 
@@ -28,6 +33,7 @@ from worker.app.cancellation import (
 )
 from worker.app.event_bus import event_bus
 from worker.app.graphs.registry import graph_registry
+from worker.app.manifests import AccessDenied, ManifestError, manifest_index
 from worker.app.sandbox import SandboxClient, SandboxResult
 from worker.app.settings import get_settings
 
@@ -37,6 +43,13 @@ TERMINAL_STATUSES = ("SUCCEEDED", "FAILED", "CANCELLED")
 SUCCESS_STATUSES = ("approved", "auto_approved")
 HEARTBEAT_INTERVAL_SECONDS = 60
 STALE_LOCK_TTL = timedelta(minutes=5)
+
+
+@broker.on_startup
+async def _load_manifest_index() -> None:
+    """Индекс манифестов строится при старте воркера (SSOT §3.7.1, DoD §5.2)."""
+    count = manifest_index.load()
+    logger.info("Manifest index ready", count=count, root=str(manifest_index.root))
 
 
 async def _heartbeat_loop(run_id: str) -> None:
@@ -113,7 +126,106 @@ async def _update_run_status(
         logger.error("Failed to update run status", run_id=run_id, status=status, error=str(e))
 
 
+async def _run_access_context(run_id: str) -> Dict[str, Any]:
+    """Сценарий и группы пользователя из записи рана — для проверки при resume."""
+    settings = get_settings()
+    url = _normalize_pg_url(settings.postgres_runtime_url)
+    async with await psycopg.AsyncConnection.connect(url) as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "SELECT scenario_id, scenario_version, payload FROM runs WHERE run_id = %s",
+                (run_id,),
+            )
+            row = await cur.fetchone()
+    if not row:
+        return {}
+    payload = row[2] if isinstance(row[2], dict) else {}
+    return {
+        "scenario_id": row[0],
+        "scenario_version": row[1],
+        "groups": payload.get("groups") or [],
+    }
+
+
+async def _record_access_denied(
+    run_id: str, thread_id: str, reason: str, details: Dict[str, Any]
+) -> None:
+    """Отказ фиксируется в записи рана (§5.7) и уходит в ленту как RUN_ERROR."""
+    logger.warning("Access denied", run_id=run_id, thread_id=thread_id, reason=reason, **details)
+    await _update_run_status(run_id, "FAILED", error=reason)
+    settings = get_settings()
+    url = _normalize_pg_url(settings.postgres_runtime_url)
+    try:
+        async with await psycopg.AsyncConnection.connect(url) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "UPDATE runs SET payload = COALESCE(payload, '{}'::jsonb) || %s::jsonb WHERE run_id = %s",
+                    (json.dumps({"access_denied": {"reason": reason, **details}}, ensure_ascii=False), run_id),
+                )
+    except Exception as e:
+        logger.error("Failed to record access denial", run_id=run_id, error=str(e))
+    try:
+        await event_bus.publish_run_failed(thread_id, run_id, reason)
+    except Exception as e:
+        logger.error("Failed to publish access denial", run_id=run_id, error=str(e))
+
+
+async def _enforce_scenario_access(
+    run_id: str,
+    thread_id: str,
+    scenario_id: Optional[str],
+    scenario_version: Optional[str],
+    groups: Optional[list],
+) -> bool:
+    """
+    Детерминированный гейт доступа до сборки контекста модели (§3.7.2).
+    Возвращает True, если исполнение разрешено; иначе фиксирует отказ.
+    """
+    groups = groups or []
+    if not scenario_id:
+        await _record_access_denied(
+            run_id, thread_id,
+            "scenario_id is required: запуск возможен только по манифесту сценария",
+            {"user_groups": groups},
+        )
+        return False
+
+    try:
+        scenario = manifest_index.scenario(scenario_id, scenario_version)
+    except ManifestError as e:
+        await _record_access_denied(
+            run_id, thread_id, f"Manifest index error: {e}",
+            {"scenario_id": scenario_id, "user_groups": groups},
+        )
+        return False
+
+    if scenario is None:
+        await _record_access_denied(
+            run_id, thread_id,
+            f"Scenario manifest not found: {scenario_id}@{scenario_version or 'latest-active'}",
+            {"scenario_id": scenario_id, "scenario_version": scenario_version, "user_groups": groups},
+        )
+        return False
+
+    try:
+        manifest_index.require_access(scenario, groups)
+    except AccessDenied as e:
+        await _record_access_denied(
+            run_id, thread_id, str(e),
+            {
+                "scenario_id": scenario.id,
+                "scenario_version": scenario.version,
+                "required_group": e.access_group,
+                "user_groups": groups,
+            },
+        )
+        return False
+
+    return True
+
+
 async def _finalize_run(run_id: str, thread_id: str, final_state: Dict[str, Any]) -> Dict[str, Any]:
+    # LangGraph возвращает ожидающие прерывания под ключом __interrupt__.
     if final_state.get("__interrupt__"):
         interrupt_id = (
             final_state.get("approver_interrupt_id")
@@ -121,14 +233,17 @@ async def _finalize_run(run_id: str, thread_id: str, final_state: Dict[str, Any]
             else final_state.get("specialist_interrupt_id")
         )
         await _update_run_status(run_id, "WAITING_HUMAN", interrupt_id=interrupt_id)
-        return {"status": "waiting_human", "run_id": run_id, "thread_id": thread_id,
-                "interrupt_id": interrupt_id}
-
+        return {
+            "status": "waiting_human", "run_id": run_id, "thread_id": thread_id,
+            "interrupt_id": interrupt_id,
+        }
     status = final_state.get("status", "unknown")
     final_status = "SUCCEEDED" if status in SUCCESS_STATUSES else "FAILED"
     await _update_run_status(run_id, final_status)
-    return {"status": final_status.lower(), "run_id": run_id, "thread_id": thread_id,
-            "final_state": final_state}
+    return {
+        "status": final_status.lower(), "run_id": run_id, "thread_id": thread_id,
+        "final_state": final_state,
+    }
 
 
 @broker.task(task_name="factory.run_agent")
@@ -140,18 +255,8 @@ async def run_agent_graph(
     user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Запуск графа агента.
-
-    Blueprint §3.7.2: "Воркер исполняет ран в пользовательском контексте."
-    Blueprint §5.5: "trace_id прокидывается в задачи."
-
-    Args:
-        run_id: Идентификатор рана (= trace_id в Langfuse).
-        thread_id: Идентификатор треда (= session_id в Langfuse).
-        graph_name: Имя зарегистрированного графа.
-        initial_state: Начальное состояние графа.
-        user_id: Идентификатор пользователя (из Keycloak через Gateway).
-                 Если не передан явно, извлекается из initial_state.
+    Запуск графа агента в пользовательском контексте (§3.7.2).
+    Доступ к сценарию проверяется до исполнения; trace_id прокидывается в registry.
     """
     log = logger.bind(run_id=run_id, thread_id=thread_id, graph=graph_name)
     log.info("Starting LangGraph execution")
@@ -161,16 +266,22 @@ async def run_agent_graph(
     except RunCancelledError:
         return {"status": "cancelled", "run_id": run_id, "thread_id": thread_id}
 
+    state = initial_state or {}
+    resolved_user_id = user_id or state.get("user_id")
+
+    if not await _enforce_scenario_access(
+        run_id, thread_id,
+        state.get("scenario_id"), state.get("scenario_version"), state.get("user_groups"),
+    ):
+        return {"status": "failed", "run_id": run_id, "thread_id": thread_id, "error": "access_denied"}
+
     await _update_run_status(run_id, "RUNNING")
     heartbeat = asyncio.create_task(_heartbeat_loop(run_id))
-
-    # Извлечение user_id: приоритет явному параметру, затем из initial_state
-    resolved_user_id = user_id or (initial_state or {}).get("user_id")
 
     try:
         final_state = await graph_registry.run(
             graph_name=graph_name,
-            initial_state=initial_state or {},
+            initial_state=state,
             thread_id=thread_id,
             run_id=run_id,
             user_id=resolved_user_id,
@@ -201,19 +312,8 @@ async def resume_agent_graph(
     user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Возобновление графа после HITL-паузы.
-
-    Blueprint §3.7.2: "Воркер исполняет ран в пользовательском контексте."
-    Blueprint §5.5: "trace_id прокидывается в задачи."
-    Blueprint §3.1: "TTL на ключ Stream на горизонт HITL-паузы (30 дней)."
-
-    Args:
-        run_id: Идентификатор рана (= trace_id в Langfuse).
-        thread_id: Идентификатор треда (= session_id в Langfuse).
-        graph_name: Имя зарегистрированного графа.
-        interrupt_id: Идентификатор прерывания (для верификации).
-        human_response: Ответ пользователя из HITL-формы.
-        user_id: Идентификатор пользователя (из Keycloak через Gateway).
+    Возобновление графа после HITL-паузы в пользовательском контексте (§3.7.2).
+    Доступ проверяется по сценарию и группам из записи рана.
     """
     log = logger.bind(run_id=run_id, thread_id=thread_id, interrupt_id=interrupt_id)
     log.info("Resuming LangGraph after HITL")
@@ -222,6 +322,13 @@ async def resume_agent_graph(
         await _check_cancellation(run_id)
     except RunCancelledError:
         return {"status": "cancelled", "run_id": run_id, "thread_id": thread_id}
+
+    ctx = await _run_access_context(run_id)
+    if not await _enforce_scenario_access(
+        run_id, thread_id,
+        ctx.get("scenario_id"), ctx.get("scenario_version"), ctx.get("groups"),
+    ):
+        return {"status": "failed", "run_id": run_id, "thread_id": thread_id, "error": "access_denied"}
 
     await _update_run_status(run_id, "RUNNING", clear_interrupt=True)
     heartbeat = asyncio.create_task(_heartbeat_loop(run_id))
@@ -266,19 +373,12 @@ async def execute_sandbox_tool(
     payload: Dict[str, Any],
     timeout: int = 300,
 ) -> Dict[str, Any]:
-    """
-    Выполнение инструмента в изолированной песочнице (gVisor/runsc).
-
-    Blueprint §3.2: "runsc, --network none, read-only rootfs, cap-drop ALL."
-    """
+    """Выполнение инструмента в изолированной песочнице (gVisor/runsc, §3.2)."""
     log = logger.bind(run_id=run_id, tool=tool_name, image=toolset_image)
     log.info("Starting sandbox execution")
     settings = get_settings()
     sandbox = SandboxClient(settings)
-
     try:
-        import json
-
         input_files = {"payload.json": json.dumps(payload, ensure_ascii=False).encode("utf-8")}
         result: SandboxResult = await sandbox.execute_tool(
             image=toolset_image,
@@ -286,7 +386,6 @@ async def execute_sandbox_tool(
             input_files=input_files,
             env={"RUN_ID": run_id, "TOOL_NAME": tool_name},
         )
-
         if result.success:
             from worker.app.integrations import s3_client
 
@@ -298,14 +397,15 @@ async def execute_sandbox_tool(
                     file_content=artifact_bytes,
                 )
                 artifact_urls.append(url)
-
-            return {"status": "succeeded", "tool": tool_name,
-                    "artifacts": artifact_urls, "stdout": result.stdout[:1000]}
-
-        return {"status": "failed", "tool": tool_name,
-                "error": result.error_message or result.stderr[:500],
-                "exit_code": result.exit_code}
-
+            return {
+                "status": "succeeded", "tool": tool_name,
+                "artifacts": artifact_urls, "stdout": result.stdout[:1000],
+            }
+        return {
+            "status": "failed", "tool": tool_name,
+            "error": result.error_message or result.stderr[:500],
+            "exit_code": result.exit_code,
+        }
     except Exception as e:
         log.error("Sandbox execution error", error=str(e), exc_info=True)
         return {"status": "failed", "tool": tool_name, "error": str(e)}

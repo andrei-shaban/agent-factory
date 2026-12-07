@@ -1,5 +1,25 @@
 # vm2/worker/app/graphs/registry.py
+"""
+Реестр графов LangGraph и драйвер исполнения (ВМ №2).
+
+Роль: регистрация графов, инициализация чекпоинтера PostgresSaver, исполнение
+и возобновление рана в пользовательском контексте с трейсингом Langfuse.
+События в ленту публикует event_bus; Gateway граф не исполняет (SSOT §3.5).
+
+Аудит версии: при старте исполнения в запись рана пишутся trace_id (ссылка
+в Langfuse, §5.7) и sha256 файла манифеста сценария (§3.7.1, §5.2). Манифест
+ищется в MANIFESTS_PATH по паре (scenario_id, scenario_version) — тем же
+способом, что и генератор scenarios.json. trace_id уходит и в STATE_SNAPSHOT,
+откуда его берёт панель (interfaces.md v0.3 §11).
+
+Параметры пула psycopg — по SSOT §3.1. Проверка доступов и in-memory индекс
+манифестов — отдельный модуль; здесь только аудит версии и трейса.
+"""
+
+import hashlib
+import os
 import uuid
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 import structlog
@@ -10,10 +30,13 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from psycopg_pool import AsyncConnectionPool
 
+from worker.app.event_bus import event_bus
 from worker.app.integrations import langfuse_client
 from worker.app.settings import Settings, get_settings
 
 logger = structlog.get_logger()
+
+_MANIFEST_SUFFIXES = {".yaml", ".yml", ".json"}
 
 
 def _normalize_pg_url(url: str) -> str:
@@ -25,6 +48,45 @@ def _normalize_pg_url(url: str) -> str:
         sep = "&" if "?" in url else "?"
         url = f"{url}{sep}sslmode=require"
     return url
+
+
+def _find_scenario_digest(
+    scenario_id: Optional[str], scenario_version: Optional[str]
+) -> Optional[str]:
+    """sha256 файла манифеста сценария; None, если манифест не найден."""
+    if not scenario_id or not scenario_version:
+        return None
+
+    root = Path(os.getenv("MANIFESTS_PATH", "/app/manifests"))
+    if not root.is_dir():
+        logger.warning("Manifests directory not found", path=str(root))
+        return None
+
+    try:
+        import yaml
+    except ImportError:
+        logger.warning("PyYAML unavailable; scenario digest not computed")
+        return None
+
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in _MANIFEST_SUFFIXES:
+            continue
+        raw = path.read_bytes()
+        try:
+            doc = yaml.safe_load(raw.decode("utf-8-sig"))
+        except Exception:
+            continue
+        if not isinstance(doc, dict) or doc.get("kind") != "scenario":
+            continue
+        if doc.get("id") == scenario_id and str(doc.get("version")) == str(scenario_version):
+            return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+    logger.warning(
+        "Scenario manifest not found",
+        scenario_id=scenario_id,
+        scenario_version=scenario_version,
+    )
+    return None
 
 
 class GraphRegistry:
@@ -82,6 +144,28 @@ class GraphRegistry:
             self._compiled_graphs[graph_name] = graph.compile(checkpointer=self._checkpointer)
         return self._compiled_graphs[graph_name]
 
+    async def _persist_run_context(
+        self, run_id: str, trace_id: str, scenario_digest: Optional[str] = None
+    ) -> None:
+        """Аудит исполненной версии и трейса; сбой не прерывает исполнение."""
+        if self._pool is None:
+            return
+        try:
+            async with self._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        UPDATE runs
+                        SET trace_id = %s,
+                            scenario_digest = COALESCE(%s, scenario_digest),
+                            updated_at = NOW()
+                        WHERE run_id = %s
+                        """,
+                        (trace_id, scenario_digest, run_id),
+                    )
+        except Exception as e:
+            logger.warning("Failed to persist run context", run_id=run_id, error=str(e))
+
     async def run(
         self,
         graph_name: str,
@@ -104,13 +188,23 @@ class GraphRegistry:
         client = get_client()
         trace_id = langfuse_client.create_trace_id(seed=run_id)
 
+        scenario_digest = _find_scenario_digest(
+            initial_state.get("scenario_id"), initial_state.get("scenario_version")
+        )
+        await self._persist_run_context(run_id, trace_id, scenario_digest)
+        try:
+            await event_bus.publish_state_snapshot(
+                thread_id, run_id, {**initial_state, "trace_id": trace_id}
+            )
+        except Exception as e:
+            log.warning("Failed to publish initial state snapshot", error=str(e))
+
         with client.start_as_current_observation(
             as_type="span",
             name=graph_name,
             trace_context={"trace_id": trace_id},
         ) as span:
             span.update(input=initial_state)
-
             with propagate_attributes(
                 session_id=thread_id,
                 user_id=user_id,
@@ -161,6 +255,7 @@ class GraphRegistry:
         handler = langfuse_client.get_callback_handler()
         client = get_client()
         trace_id = langfuse_client.create_trace_id(seed=run_id)
+        await self._persist_run_context(run_id, trace_id)
 
         with client.start_as_current_observation(
             as_type="span",
@@ -168,7 +263,6 @@ class GraphRegistry:
             trace_context={"trace_id": trace_id},
         ) as span:
             span.update(input=human_response)
-
             with propagate_attributes(
                 session_id=thread_id,
                 user_id=user_id,

@@ -1,0 +1,45 @@
+// vm1/spa/tsconfig.json
+/**
+ * Контекст: конфигурация TypeScript для SPA операционной панели (vm1/spa/).
+ * Роль: гейт типизации в npm run build (tsc --noEmit) перед vite build;
+ * артефакт сборки — статика в vm1/spa/dist/ для nginx ВМ №1 (SSOT §2).
+ *
+ * Ключевые решения:
+ *  - moduleResolution "bundler": Vite-пакеты отдают типы через exports-поле,
+ *    классический node-резолв их не видит;
+ *  - types ["node", "vite/client"]: node — для vite.config.ts (node:url,
+ *    process.env), vite/client — для import.meta.env и импортов ассетов;
+ *  - один конфиг на src/ и vite.config.ts — без project references;
+ *  - strict + noUnused* — операторская панель, ошибки типов не пропускаем;
+ *  - алиас @/* синхронизирован с resolve.alias в vite.config.ts (shadcn-конвенция).
+ */
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "moduleDetection": "force",
+    "jsx": "react-jsx",
+    "types": ["node", "vite/client"],
+
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true,
+
+    "noEmit": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "esModuleInterop": true,
+
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"]
+    }
+  },
+  "include": ["src", "vite.config.ts"]
+}
