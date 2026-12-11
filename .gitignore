@@ -37,3 +37,4 @@ __pycache__/
 *.pyc
 *.pyo
 /loc-git/
+/dist/

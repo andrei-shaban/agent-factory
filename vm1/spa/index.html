@@ -1,0 +1,62 @@
+<!-- vm1/spa/index.html -->
+<!--
+Контекст: HTML-оболочка SPA операционной панели. Единственная точка входа
+сборки Vite; артефакт уходит в vm1/spa/dist/ и раздаётся nginx ВМ №1 как
+статика (SSOT §2, interfaces.md v0.3 §19).
+
+Ключевые ограничения:
+ - Air-Gap: ни одного внешнего запроса — без CDN, шрифтов и аналитики;
+   favicon встроен data-URI, шрифты системные (interfaces.md §9, §10);
+ - критичный CSS и применение темы выполняются до первой отрисовки:
+   иначе тёмная тема даёт белую вспышку и ломает бюджеты first paint / CLS (§13);
+ - тема и плотность читаются из localStorage до монтирования React;
+   ключи af.theme / af.density — стор настроек обязан использовать те же;
+ - плотность ставится на <html>: селектор globals.css [data-density="compact"]
+   не привязан к элементу, переменные каскадируются на всё дерево.
+-->
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Фабрика агентов — Операционная панель</title>
+  <meta name="description" content="Каталог сценариев, лента выполнения, формы человеческого контроля и история ранов фабрики агентов">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237a6748'/%3E%3Cpath d='M9 21V11l7 5 7-5v10' stroke='%23f0ece6' stroke-width='2.5' fill='none' stroke-linejoin='round'/%3E%3C/svg%3E">
+
+  <style>
+    /* Критичный CSS только на первую отрисовку; полный слой — globals.css */
+    html { background: #f6f6f6; color: #202020; }
+    html.dark { background: #0f0e0d; color: #f0ece6; }
+    body { margin: 0; font-family: ui-sans-serif, system-ui, sans-serif; line-height: 1.5; }
+    #root { min-height: 100vh; }
+    .boot { display: grid; place-items: center; min-height: 100vh; font-size: 13.5px; opacity: .65; }
+  </style>
+
+  <script>
+    (function () {
+      try {
+        var read = function (key, fallback) {
+          var raw = localStorage.getItem('af.' + key);
+          return raw === null ? fallback : JSON.parse(raw);
+        };
+        var root = document.documentElement;
+        root.classList.toggle('dark', read('theme', 'dark') === 'dark');
+        root.dataset.density = read('density', 'comfort');
+      } catch (e) {
+        /* приватный режим / отключённое хранилище — остаётся тема по умолчанию */
+      }
+    })();
+  </script>
+</head>
+<body>
+  <div id="root"><div class="boot">Загрузка панели…</div></div>
+
+  <noscript>
+    Для работы операционной панели требуется JavaScript. Включите его в браузере
+    или обратитесь к администратору корпоративной рабочей станции.
+  </noscript>
+
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+</html>
