@@ -55,6 +55,7 @@ export default defineConfig({
     target: ['chrome111', 'edge111', 'firefox113', 'safari16.2'],
     cssTarget: ['chrome111', 'edge111', 'firefox113', 'safari16.2'],
     reportCompressedSize: true,
+    chunkSizeWarningLimit: 800,
   },
 
   server: {
