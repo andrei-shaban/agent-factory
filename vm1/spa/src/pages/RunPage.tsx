@@ -8,6 +8,8 @@
  * Ключевые ограничения:
  *  - лента принадлежит потоку (lib/ag-ui/stream), реестр — REST-деталям;
  *    два источника не смешиваются: статус берётся из реестра, вывод — из ленты;
+ *  - словарь статусов и признак активности берутся из lib/run-status: страницы
+ *    не расходятся в трактовке состояний (§5);
  *  - ключ идемпотентности создаётся один раз на форму и переживает ретраи и
  *    двойной клик; повторный отказ сервера показывает исходное решение (§8);
  *  - гейт обязателен для утверждения; после отправки форма блокируется;
@@ -30,35 +32,15 @@ import {
   getRun,
   newIdempotencyKey,
   resumeThread,
-  type RunStatus,
 } from '@/lib/api'
 import { queryClient, queryKeys } from '@/lib/queryClient'
 import { EMPTY_VALUE, runDurationSeconds, useFormatters } from '@/lib/format'
+import { isRunActive, RUN_STATUS_BADGE, RUN_STATUS_LABEL } from '@/lib/run-status'
 import { useRunStream } from '@/lib/ag-ui/stream'
 import type { FeedItem } from '@/lib/ag-ui/events'
 import { cn } from '@/lib/utils'
 import { ROUTES } from '@/router'
 import { useSettings } from '@/store/settings'
-
-const STATUS_BADGE: Record<RunStatus, string> = {
-  QUEUED: 'queued',
-  RUNNING: 'running',
-  WAITING_HUMAN: 'waiting-hitl',
-  SUCCEEDED: 'done',
-  FAILED: 'failed',
-  CANCELLED: 'queued',
-}
-
-const STATUS_LABEL: Record<RunStatus, string> = {
-  QUEUED: 'states.queued',
-  RUNNING: 'states.running',
-  WAITING_HUMAN: 'states.waiting_hitl',
-  SUCCEEDED: 'states.done',
-  FAILED: 'states.failed',
-  CANCELLED: 'states.cancelled',
-}
-
-const ACTIVE: RunStatus[] = ['QUEUED', 'RUNNING', 'WAITING_HUMAN']
 
 const controlClass = cn(
   'inline-flex min-h-11 items-center justify-center gap-2 rounded-md border px-4 py-2',
@@ -73,7 +55,9 @@ const dangerClass = cn(controlClass, 'border-destructive text-destructive hover:
 const cardClass = 'grid content-start gap-3 rounded-lg border border-border bg-card p-4'
 
 function asRows(value: unknown): Record<string, unknown>[] {
-  return Array.isArray(value) ? (value.filter((v) => v && typeof v === 'object') as Record<string, unknown>[]) : []
+  return Array.isArray(value)
+    ? (value.filter((v) => v && typeof v === 'object') as Record<string, unknown>[])
+    : []
 }
 
 function text(value: unknown): string {
@@ -175,12 +159,25 @@ function HitlCard({
   })
 
   const badgeState =
-    item.status === 'approved' ? 'approved' : item.status === 'rejected' ? 'rejected' : item.status === 'locked' || conflicted ? 'waiting-hitl' : 'waiting-hitl'
+    item.status === 'approved'
+      ? 'approved'
+      : item.status === 'rejected'
+        ? 'rejected'
+        : 'waiting-hitl'
   const statusKey =
-    item.status === 'approved' ? 'states.approved' : item.status === 'rejected' ? 'states.rejected' : item.status === 'locked' || conflicted ? 'states.locked' : 'states.pending'
+    item.status === 'approved'
+      ? 'states.approved'
+      : item.status === 'rejected'
+        ? 'states.rejected'
+        : item.status === 'locked' || conflicted
+          ? 'states.locked'
+          : 'states.pending'
 
   return (
-    <section className="hitl" data-state={item.status === 'pending' && !conflicted ? undefined : item.status}>
+    <section
+      className="hitl"
+      data-state={item.status === 'pending' && !conflicted ? undefined : item.status}
+    >
       <header className="flex flex-wrap items-center gap-2">
         <b className="flex-1 text-[13px]">{t('hitl.title')}</b>
         <span className="badge" data-state={badgeState}>{t(statusKey)}</span>
@@ -218,7 +215,9 @@ function HitlCard({
                       <td className="num">{money(row.difference, fmt)}</td>
                       <td>{text(row.reason)}</td>
                       <td className="num">
-                        {Number.isFinite(Number(row.confidence)) ? fmt.percent(Number(row.confidence)) : EMPTY_VALUE}
+                        {Number.isFinite(Number(row.confidence))
+                          ? fmt.percent(Number(row.confidence))
+                          : EMPTY_VALUE}
                       </td>
                     </tr>
                   )
@@ -311,7 +310,7 @@ export default function RunPage() {
   const { feed, connection, error: streamError, reconnect } = useRunStream(runId || null)
 
   const status = detail.data?.status
-  const isActive = status ? ACTIVE.includes(status) : false
+  const isActive = isRunActive(status)
 
   useEffect(() => {
     if (!isActive) return
@@ -386,8 +385,8 @@ export default function RunPage() {
           <p className="mt-1 max-w-2xl text-[12.5px] text-muted-foreground">{t('run.subtitle')}</p>
         </div>
         {status && (
-          <span className="badge" data-state={STATUS_BADGE[status]}>
-            {t(STATUS_LABEL[status])}
+          <span className="badge" data-state={RUN_STATUS_BADGE[status]}>
+            {t(RUN_STATUS_LABEL[status])}
           </span>
         )}
         {isActive && (
@@ -563,7 +562,10 @@ export default function RunPage() {
               <span className="text-[12px] text-muted-foreground">{t('run.decisions_empty')}</span>
             ) : (
               run.hitl_decisions.map((decision) => (
-                <div key={decision.interrupt_id} className="grid gap-1 border-b border-dashed border-border pb-2 last:border-b-0">
+                <div
+                  key={decision.interrupt_id}
+                  className="grid gap-1 border-b border-dashed border-border pb-2 last:border-b-0"
+                >
                   <span className="text-[11.5px]">
                     <b>{t('run.decided_by')}</b> {decision.user}
                   </span>

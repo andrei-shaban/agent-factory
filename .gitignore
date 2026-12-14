@@ -38,3 +38,4 @@ __pycache__/
 *.pyo
 /loc-git/
 /dist/
+/vm1/spa/.auth/

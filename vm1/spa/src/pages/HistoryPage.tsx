@@ -10,6 +10,8 @@
  *  - серверное состояние — @tanstack/react-query поверх lib/api; предыдущая
  *    страница удерживается на время загрузки следующей, чтобы таблица не
  *    «схлопывалась» при пагинации;
+ *  - словарь статусов, порядок фильтра и признак активности берутся из
+ *    lib/run-status: страницы не расходятся в трактовке состояний (§5);
  *  - длительность и даты форматирует lib/format из локали и зоны настроек,
  *    суффиксы единиц не хардкодятся (§14);
  *  - ссылка на трейс конфигурируется шаблоном сборки (§11): без шаблона
@@ -28,37 +30,15 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { getScenarios, listRuns, type RunStatus } from '@/lib/api'
 import { queryKeys, scenariosQueryOptions } from '@/lib/queryClient'
 import { runDurationSeconds, useFormatters } from '@/lib/format'
+import {
+  isRunActive,
+  RUN_STATUS_BADGE,
+  RUN_STATUS_LABEL,
+  RUN_STATUS_ORDER,
+} from '@/lib/run-status'
 import { cn } from '@/lib/utils'
 import { ROUTES } from '@/router'
 
-const STATUS_OPTIONS: RunStatus[] = [
-  'QUEUED',
-  'RUNNING',
-  'WAITING_HUMAN',
-  'SUCCEEDED',
-  'FAILED',
-  'CANCELLED',
-]
-
-const STATUS_BADGE: Record<RunStatus, string> = {
-  QUEUED: 'queued',
-  RUNNING: 'running',
-  WAITING_HUMAN: 'waiting-hitl',
-  SUCCEEDED: 'done',
-  FAILED: 'failed',
-  CANCELLED: 'queued',
-}
-
-const STATUS_LABEL: Record<RunStatus, string> = {
-  QUEUED: 'states.queued',
-  RUNNING: 'states.running',
-  WAITING_HUMAN: 'states.waiting_hitl',
-  SUCCEEDED: 'states.done',
-  FAILED: 'states.failed',
-  CANCELLED: 'states.cancelled',
-}
-
-const ACTIVE_STATUSES: RunStatus[] = ['QUEUED', 'RUNNING', 'WAITING_HUMAN']
 const PAGE_SIZES = [25, 50, 100]
 const THREAD_DEBOUNCE_MS = 400
 
@@ -117,7 +97,7 @@ export default function HistoryPage() {
   const items = runs.data?.items ?? []
   const total = runs.data?.total ?? 0
   const hasFilters = Boolean(status || scenario || thread)
-  const hasActive = items.some((r) => ACTIVE_STATUSES.includes(r.status))
+  const hasActive = items.some((r) => isRunActive(r.status))
 
   useEffect(() => {
     if (!hasActive) return
@@ -169,9 +149,9 @@ export default function HistoryPage() {
             onChange={(e) => setStatus(e.target.value as RunStatus | '')}
           >
             <option value="">{t('history.filter_all')}</option>
-            {STATUS_OPTIONS.map((value) => (
+            {RUN_STATUS_ORDER.map((value) => (
               <option key={value} value={value}>
-                {t(STATUS_LABEL[value])}
+                {t(RUN_STATUS_LABEL[value])}
               </option>
             ))}
           </select>
@@ -317,8 +297,8 @@ export default function HistoryPage() {
                       )}
                     </td>
                     <td className="px-3 py-2.5">
-                      <span className="badge" data-state={STATUS_BADGE[run.status]}>
-                        {t(STATUS_LABEL[run.status])}
+                      <span className="badge" data-state={RUN_STATUS_BADGE[run.status]}>
+                        {t(RUN_STATUS_LABEL[run.status])}
                       </span>
                     </td>
                     <td className="hidden px-3 py-2.5 lg:table-cell">{run.user}</td>
