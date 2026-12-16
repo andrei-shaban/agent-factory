@@ -1,0 +1,31 @@
+{
+  "$comment": [
+    "vm2/manifests/algorithms/schemas/ocr.in.json — вход алгоритма ocr.paddle.batch@1.2.0.",
+    "Контракт: SSOT §3.3, эндпоинт /ocr/ (POST, application/json): file — base64,",
+    "fileType — 0=PDF, 1=изображение/TIFF. Читается валидацией графа и tool-schema",
+    "блока для модели (§3.7.3). additionalProperties: false обязателен по §3.7.3.",
+    "Ограничения размера здесь нет: батчинг многостраничных документов и соблюдение",
+    "лимита тела запроса 20 МБ выполняет воркер (§3.3), а не схема.",
+    "JSON не поддерживает комментарии, поэтому тег пути и контекст вынесены в $comment."
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-factory:algorithm:ocr.paddle.batch:1.2.0:input",
+  "title": "Распознавание документа — вход",
+  "description": "Содержимое одного батча документа и его тип. Результат — текст и таблицы по страницам.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["file", "fileType"],
+  "properties": {
+    "file": {
+      "type": "string",
+      "minLength": 1,
+      "contentEncoding": "base64",
+      "description": "Содержимое документа (или его части при батчинге) в base64."
+    },
+    "fileType": {
+      "type": "integer",
+      "enum": [0, 1],
+      "description": "Тип файла: 0 — PDF, 1 — изображение или TIFF."
+    }
+  }
+}

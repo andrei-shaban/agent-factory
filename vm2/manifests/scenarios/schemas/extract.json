@@ -1,0 +1,62 @@
+{
+  "$comment": [
+    "vm2/manifests/scenarios/schemas/extract.json — выход узла extract (type: llm)",
+    "сценария invoice-processing. Закрывает ссылку output: schemas/extract.json.",
+    "Состав полей — из промпта extract_positions: number, name, unit, quantity,",
+    "price, amount. Тип number согласован с SPECIALIST_RESUME_SCHEMA.position_number",
+    "(string|integer): иначе правки специалиста не сопоставятся с позицией.",
+    "page объявлен опциональным, потому что match_rates читает pos.get('page'),",
+    "но промпт это поле не запрашивает — до расширения промпта page_number в",
+    "расхождениях остаётся неопределённым.",
+    "Денежные поля обязательны: match_rates читает цену со значением по умолчанию 0,",
+    "что при пропуске цены даёт ложное расхождение вместо отказа валидации.",
+    "JSON не поддерживает комментарии, поэтому тег пути и контекст вынесены в $comment."
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-factory:scenario:invoice-processing:2.2.0:extract",
+  "title": "Извлечённые позиции акта",
+  "description": "Позиции закрывающего документа, извлечённые из распознанного текста. Значения берутся строго из документа, без домысливания.",
+  "type": "array",
+  "minItems": 1,
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["number", "name", "unit", "quantity", "price", "amount"],
+    "properties": {
+      "number": {
+        "type": ["string", "integer"],
+        "description": "Номер позиции в документе. Ключ сопоставления правок специалиста; строка или целое."
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Наименование работы или материала. Используется для нечёткого сопоставления со ставками договора."
+      },
+      "unit": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Единица измерения по документу (например, м3, т, чел.-ч)."
+      },
+      "quantity": {
+        "type": "number",
+        "minimum": 0,
+        "description": "Количество в указанных единицах. Дробные значения допустимы."
+      },
+      "price": {
+        "type": "number",
+        "minimum": 0,
+        "description": "Цена за единицу в рублях, точность 2 знака. Сравнивается со ставкой договора с допуском 0.01."
+      },
+      "amount": {
+        "type": "number",
+        "minimum": 0,
+        "description": "Сумма по позиции в рублях, точность 2 знака."
+      },
+      "page": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Номер страницы документа для ссылки в расхождениях. Опционально: текущий промпт поле не запрашивает."
+      }
+    }
+  }
+}

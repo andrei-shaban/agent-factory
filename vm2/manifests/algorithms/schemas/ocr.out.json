@@ -1,0 +1,43 @@
+{
+  "$comment": [
+    "vm2/manifests/algorithms/schemas/ocr.out.json — выход алгоритма ocr.paddle.batch@1.2.0.",
+    "Контракт выведен из фактического потребления в графе document_processing.load_and_ocr:",
+    "fullText обязателен и непуст (пустой текст — ошибка узла), tables по умолчанию пуст,",
+    "pages при отсутствии выводится из длины layoutParsingResults.",
+    "Сырой ответ эндпоинта /ocr/ — result.layoutParsingResults[] (SSOT §3.3); приведение",
+    "к этому виду выполняет интеграционный клиент воркера.",
+    "Внутренняя структура tables и layoutParsingResults не ограничивается: это полезная",
+    "нагрузка распознавателя, алгоритм её не переопределяет. additionalProperties: false",
+    "применён на верхнем уровне, как требует §3.7.3.",
+    "JSON не поддерживает комментарии, поэтому тег пути и контекст вынесены в $comment."
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-factory:algorithm:ocr.paddle.batch:1.2.0:output",
+  "title": "Распознавание документа — выход",
+  "description": "Текст документа, распознанные таблицы и сведения о страницах. Текст подаётся на извлечение позиций.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["fullText"],
+  "properties": {
+    "fullText": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Сплошной текст документа. Пустое значение означает сбой распознавания."
+    },
+    "tables": {
+      "type": "array",
+      "items": { "type": "object" },
+      "description": "Распознанные таблицы. Отсутствие трактуется как пустой список."
+    },
+    "pages": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Число распознанных страниц. При отсутствии выводится из layoutParsingResults."
+    },
+    "layoutParsingResults": {
+      "type": "array",
+      "items": { "type": "object" },
+      "description": "Результаты разбора макета по страницам в виде распознавателя."
+    }
+  }
+}

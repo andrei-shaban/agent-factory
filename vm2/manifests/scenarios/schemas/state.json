@@ -1,0 +1,208 @@
+{
+  "$comment": [
+    "vm2/manifests/scenarios/schemas/state.json — состояние графа document_processing.",
+    "Закрывает ссылку state: schemas/state.json манифеста сценария (SSOT §3.7.4).",
+    "Состав и обязательность взяты из DocumentState: не-Optional поля обязательны,",
+    "Optional допускают null. Значения status перечислены в описании, но не закрыты",
+    "enum: начальное значение задаёт воркер при постановке задачи и требует сверки.",
+    "Разделение источников: document_key, document_type, contract_id подаёт оператор",
+    "при запуске; run_id, thread_id, user_id, status, messages подставляет воркер;",
+    "остальные поля производятся узлами графа.",
+    "Форма позиции не дублируется: positions и mismatches.position ссылаются на",
+    "extract.json по его $id — валидатор обязан зарегистрировать обе схемы.",
+    "Полезная нагрузка HITL-форм не расписывается здесь: её контракт — interfaces.md §8",
+    "(каталог типов форм), второй источник не создаётся.",
+    "JSON не поддерживает комментарии, поэтому тег пути и контекст вынесены в $comment."
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-factory:scenario:invoice-processing:2.2.0:state",
+  "title": "Состояние обработки закрывающего документа",
+  "description": "Состояние графа от распознавания до подписи. Узлы обмениваются только этими полями.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "run_id",
+    "thread_id",
+    "user_id",
+    "document_key",
+    "document_type",
+    "status",
+    "messages"
+  ],
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Идентификатор прогона. Подставляет воркер; ключ отмены и аудита."
+    },
+    "thread_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Идентификатор потока. Подставляет воркер; ключ advisory-lock и чекпоинтов."
+    },
+    "user_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Принципал из заголовков периметра. Подставляет воркер, клиентом не задаётся."
+    },
+    "document_key": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Ключ документа в хранилище фабрики. Подаётся при запуске."
+    },
+    "document_type": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Вид закрывающего документа (акт КС-2, КС-3, УПД). Подаётся при запуске."
+    },
+    "contract_id": {
+      "type": ["string", "null"],
+      "description": "Договор для выборки ставок. Без него сверка не получает эталонных цен."
+    },
+    "ocr_text": {
+      "type": ["string", "null"],
+      "description": "Распознанный текст. Производится узлом распознавания."
+    },
+    "ocr_tables": {
+      "type": ["array", "null"],
+      "items": { "type": "object" },
+      "description": "Распознанные таблицы в виде распознавателя."
+    },
+    "positions": {
+      "anyOf": [
+        { "$ref": "urn:agent-factory:scenario:invoice-processing:2.2.0:extract" },
+        { "type": "null" }
+      ],
+      "description": "Извлечённые позиции. Форма задаётся схемой выхода узла извлечения."
+    },
+    "rates": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "required": ["item_name", "price"],
+        "properties": {
+          "item_name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Наименование ставки договора для нечёткого сопоставления."
+          },
+          "price": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Эталонная цена за единицу в рублях."
+          }
+        }
+      },
+      "description": "Ставки договора из корпоративного хранилища. Состав колонок задаёт запрос, поэтому дополнительные поля допустимы."
+    },
+    "verification": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["position_number", "status"],
+        "properties": {
+          "position_number": { "type": ["string", "integer"] },
+          "status": { "enum": ["matched", "mismatched", "missing_rate"] }
+        }
+      },
+      "description": "Итог сверки по каждой позиции."
+    },
+    "mismatches": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["position", "reason", "confidence"],
+        "properties": {
+          "position": {
+            "$ref": "urn:agent-factory:scenario:invoice-processing:2.2.0:extract#/items"
+          },
+          "reason": { "enum": ["missing_rate", "mismatched"] },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+          "expected_price": { "type": "number", "minimum": 0 },
+          "actual_price": { "type": ["number", "null"] },
+          "difference": { "type": "number", "minimum": 0 },
+          "page_number": { "type": ["integer", "null"], "minimum": 1 }
+        }
+      },
+      "description": "Расхождения для формы сравнения. При отсутствии ставки цены и разница не заполняются."
+    },
+    "specialist_decision": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["approved"],
+      "properties": {
+        "approved": { "type": "boolean" },
+        "auto": {
+          "type": "boolean",
+          "description": "Признак автоматического утверждения при отсутствии расхождений."
+        },
+        "corrections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["position_number", "values"],
+            "properties": {
+              "position_number": { "type": ["string", "integer"] },
+              "values": { "type": "object" }
+            }
+          }
+        }
+      },
+      "description": "Решение специалиста: утверждение, правки позиций либо отказ."
+    },
+    "specialist_interrupt_id": {
+      "type": ["string", "null"],
+      "format": "uuid",
+      "description": "Идентификатор прерывания проверки расхождений."
+    },
+    "specialist_form_data": {
+      "type": ["object", "null"],
+      "description": "Полезная нагрузка формы сравнения. Контракт — interfaces.md §8, тип a2ui/diff."
+    },
+    "output_artifact_key": {
+      "type": ["string", "null"],
+      "description": "Ключ сформированного артефакта в хранилище фабрики."
+    },
+    "approver_decision": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["signed"],
+      "properties": { "signed": { "type": "boolean" } },
+      "description": "Решение утверждающего: подпись либо отказ."
+    },
+    "approver_interrupt_id": {
+      "type": ["string", "null"],
+      "format": "uuid",
+      "description": "Идентификатор прерывания подписи."
+    },
+    "approver_form_data": {
+      "type": ["object", "null"],
+      "description": "Полезная нагрузка формы утверждения. Контракт — interfaces.md §8, тип a2ui/approve."
+    },
+    "status": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Стадия прогона. Узлы выставляют: ocr_done, positions_extracted, rates_matched, auto_approved, specialist_reviewed, output_generated, approved, rejected, failed. Начальное значение задаёт воркер."
+    },
+    "messages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "content"],
+        "properties": {
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Роль сообщения; узлы используют system, assistant, error."
+          },
+          "content": { "type": "string" }
+        }
+      },
+      "description": "Лента сообщений прогона. Накопительный редьюсер: узлы только добавляют."
+    }
+  }
+}

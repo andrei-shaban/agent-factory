@@ -1,0 +1,58 @@
+# vm2/manifests/algorithms/ocr.paddle.batch.yaml
+# Манифест алгоритма распознавания документов. Источник контракта — SSOT §3.7.3
+# (Production Blueprint v5.3.1). Читается воркером через bind-mount (in-memory
+# индекс). Пара (id, version) immutable: изменение — только новой версией.
+#
+# Класс inference (решение): сетевой вызов GPU-ендпоинта по mTLS, исполнение на
+# воркере. Не pure (песочница без сети), не corp-read (это не корпоративные
+# данные ВМ №4) и не side-effect (ничего не изменяет). Поля sandbox-образа и
+# deps не применяются: алгоритм исполняется воркером, а не в песочнице;
+# целевой ендпоинт берётся из реестра моделей по endpoint_id (§3.3).
+#
+# kind: algorithm (решение): отдельный kind: tool не вводится; узел сценария
+# type: tool ссылается на этот манифест алгоритма.
+
+id: ocr.paddle.batch
+version: 1.2.0
+kind: algorithm
+owner: andrei-shaban
+lifecycle: active
+
+access_group: fab-accounting
+visibility: public
+
+class: inference
+execution: worker
+
+io:
+  input: schemas/ocr.in.json
+  output: schemas/ocr.out.json
+  units: {pages: count, body_limit_mb: 20}
+  locale: ru-RU
+  format: {file: base64, fileType: "0=PDF, 1=image/TIFF"}
+  errors:
+    - empty_text: OCR вернул пустой текст (layoutParsingResults пуст)
+    - body_too_large: тело запроса превышает 20 МБ с учётом base64
+
+entrypoint: worker.app.integrations.gpu_client:ocr
+endpoint_id: ocr-paddle
+runtime:
+  limits: {timeout_s: 120, max_body_mb: 20}
+
+llm:
+  name: recognize_document_pages
+  description: >
+    Распознаёт сканы и многостраничные PDF/TIFF через PaddleOCR-VL
+    (layout + VLM). Возвращает текст и таблицы по страницам.
+  when_to_use: первый шаг обработки входящего документа, когда нужен текст и таблицы
+  when_not_to_use: документы уже в текстовом виде; черновики без файла
+  examples: [golden/case-01.json, golden/case-02.json, golden/negative-01.json]
+
+tests:
+  golden: golden/
+  selection: selection/queries.jsonl
+  eval_model: local-default
+
+audit:
+  log_inputs: hash
+trace_tags: [ocr, inference]

@@ -1,0 +1,47 @@
+{
+  "$comment": [
+    "vm2/manifests/scenarios/schemas/review_feedback.json — возобновление точки",
+    "контроля специалиста сценария invoice-processing (форма a2ui/diff, mode edit).",
+    "Состав зеркалит SPECIALIST_RESUME_SCHEMA из document_processing.py: по",
+    "interfaces.md §8 валидация полезной нагрузки идёт по схеме манифеста, а",
+    "инлайновая схема графа передаётся клиенту — обе обязаны совпадать.",
+    "position_number согласован с extract.json number (string|integer): иначе",
+    "_apply_specialist_corrections не найдёт позицию и правки молча потеряются.",
+    "values намеренно не ограничен — как в графе. Риск зафиксирован отдельно:",
+    "правка может перезаписать ключ сопоставления number и добавить произвольные",
+    "поля; ограничение требует согласованной правки схемы и графа.",
+    "JSON не поддерживает комментарии, поэтому тег пути и контекст вынесены в $comment."
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-factory:scenario:invoice-processing:2.2.0:review-feedback",
+  "title": "Решение специалиста по расхождениям",
+  "description": "Утверждение продолжения обработки либо отказ, с необязательными правками позиций. Отказ специалиста завершает прогон.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["approved"],
+  "properties": {
+    "approved": {
+      "type": "boolean",
+      "description": "Продолжить обработку. При отказе прогон завершается терминально, артефакт не формируется."
+    },
+    "corrections": {
+      "type": "array",
+      "description": "Правки позиций. Применяются детерминированно перед формированием артефакта, без повторного обращения к модели.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["position_number", "values"],
+        "properties": {
+          "position_number": {
+            "type": ["string", "integer"],
+            "description": "Номер правимой позиции. Должен совпадать с number извлечённой позиции."
+          },
+          "values": {
+            "type": "object",
+            "description": "Поля позиции, перезаписываемые правкой. Состав не ограничен — см. примечание в $comment."
+          }
+        }
+      }
+    }
+  }
+}

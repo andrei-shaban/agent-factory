@@ -1,0 +1,145 @@
+{
+  "$comment": [
+    "vm2/manifests/algorithms/schemas/rates-match.out.json — выход алгоритма",
+    "finance.rates.match@1.0.0. Закрывает ссылку io.output его манифеста.",
+    "Состав из match_rates: rates — выборка ставок, verification — итог по каждой",
+    "позиции, mismatches — расхождения для формы проверки. Служебные status и",
+    "messages в контракт алгоритма не входят: их выставляет узел графа.",
+    "Колонки rates взяты из SQL get_rates_for_contract: id, item_name, unit,",
+    "price, valid_from, valid_to. Обязательны только читаемые сопоставлением",
+    "item_name и price; прочие колонки описаны, но не обязательны, а лишние",
+    "допустимы — состав выборки задаёт запрос, а не алгоритм.",
+    "Позиция в расхождении описана тем же минимальным составом, что и во входе:",
+    "алгоритм переиспользуемый и не зависит от схемы конкретного сценария.",
+    "Две формы расхождения разведены условной схемой: при mismatched цены и",
+    "разница обязательны, при missing_rate их нет — ровно как в коде.",
+    "Даты в JSON — строки ISO-8601. Клиент возвращает объекты date, поэтому",
+    "сериализация в строку обязательна до публикации формы (риск зафиксирован).",
+    "JSON не поддерживает комментарии, поэтому тег пути и контекст вынесены в $comment."
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-factory:algorithm:finance.rates.match:1.0.0:output",
+  "title": "Сверка позиций со ставками договора — выход",
+  "description": "Действующие ставки договора, итог сверки по каждой позиции и расхождения, требующие решения специалиста.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rates", "verification", "mismatches"],
+  "properties": {
+    "rates": {
+      "type": "array",
+      "description": "Ставки договора, действующие на дату актуальности. Пустой список означает отсутствие эталона для сверки.",
+      "items": {
+        "type": "object",
+        "required": ["item_name", "price"],
+        "properties": {
+          "id": {
+            "type": ["string", "integer"],
+            "description": "Идентификатор ставки. Тип колонки контрактом не фиксирован, допускаются строка и целое."
+          },
+          "item_name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Наименование ставки. Сопоставляется с наименованием позиции нечётко, порог 0.75."
+          },
+          "unit": {
+            "type": "string",
+            "description": "Единица измерения ставки."
+          },
+          "price": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Эталонная цена за единицу в рублях, точность 2 знака."
+          },
+          "valid_from": {
+            "type": "string",
+            "format": "date",
+            "description": "Начало действия ставки, ISO-8601."
+          },
+          "valid_to": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "Окончание действия ставки, ISO-8601. Пусто — ставка бессрочная."
+          }
+        }
+      }
+    },
+    "verification": {
+      "type": "array",
+      "description": "Итог сверки по каждой позиции документа.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["position_number", "status"],
+        "properties": {
+          "position_number": {
+            "type": ["string", "integer"],
+            "description": "Номер позиции документа."
+          },
+          "status": {
+            "enum": ["matched", "mismatched", "missing_rate"],
+            "description": "matched — цена совпала в пределах допуска; mismatched — цена расходится; missing_rate — ставка не найдена."
+          }
+        }
+      }
+    },
+    "mismatches": {
+      "type": "array",
+      "description": "Расхождения для формы проверки. Пустой список означает отсутствие расхождений.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["position", "reason", "confidence"],
+        "properties": {
+          "position": {
+            "type": "object",
+            "required": ["number", "name", "price"],
+            "description": "Позиция документа без изменений. Дополнительные поля допустимы.",
+            "properties": {
+              "number": { "type": ["string", "integer"] },
+              "name": { "type": "string", "minLength": 1 },
+              "price": { "type": "number", "minimum": 0 }
+            }
+          },
+          "reason": {
+            "enum": ["missing_rate", "mismatched"],
+            "description": "Причина расхождения."
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Уверенность в расхождении. Отсутствие ставки даёт 0, расхождение цены — 0.9."
+          },
+          "expected_price": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Эталонная цена из ставки договора."
+          },
+          "actual_price": {
+            "type": ["number", "null"],
+            "description": "Цена из документа."
+          },
+          "difference": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Модуль разницы цен в рублях."
+          },
+          "page_number": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "description": "Страница документа для ссылки в форме. Пусто, пока извлечение не возвращает страницу."
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": { "reason": { "const": "mismatched" } },
+              "required": ["reason"]
+            },
+            "then": { "required": ["expected_price", "difference"] }
+          }
+        ]
+      }
+    }
+  }
+}

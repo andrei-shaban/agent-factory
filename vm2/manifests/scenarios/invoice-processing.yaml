@@ -2,7 +2,27 @@
 # Манифест эталонного сценария. Источник контракта — SSOT §3.7.4 (Production
 # Blueprint v5.3.1). Читается воркером через bind-mount (in-memory индекс) и
 # генератором init_project.py для лёгкого индекса scenarios.json (§3.7.1).
-# Пара (id, version) immutable: любое изменение — только новой версией.
+# Пара (id, version) immutable после регистрации.
+#
+# Согласовано с графом document_processing по решениям:
+#  - finalize описан как type: algorithm (внутренний алгоритм финализации);
+#    новые типы узлов не вводятся;
+#  - парные HITL-узлы разведены: *_prepare — внутренний шаг (type: algorithm),
+#    *_interrupt — точка остановки (type: hitl) с привязкой к форме;
+#  - arm.create_document удалён: проведения в АРМ в графе нет.
+#
+# Внутренние шаги помечены internal: true и несут entrypoint вместо ref:
+# манифеста алгоритма у них нет, сверка проверяет их наличие в графе.
+#
+# ВНИМАНИЕ: одно ребро отличается от текущего графа. Автоутверждение направлено
+# на generate_output, а не на finalize: в графе route_after_specialist_prepare
+# при отсутствии расхождений уходит в finalize, минуя формирование акта и
+# подпись, и ран помечается успешным без артефакта. Манифест задаёт целевой
+# контракт; граф требует правки одной строки, иначе двусторонняя сверка упадёт.
+#
+# Ожидает данных: манифест инструмента generate_sap_template (нужен дайджест
+# toolset_image_excel@sha256:…). До его регистрации generate_output описан как
+# внутренний шаг, а образ песочницы берётся из настроек воркера.
 
 id: invoice-processing
 version: 2.2.0
@@ -11,52 +31,93 @@ owner: andrei-shaban
 lifecycle: active
 access_group: fab-accounting
 
-description: Обработка входящего счёта до проведения в учётной системе с возможностью коррекции извлечения.
-when_to_use: поток входящих счетов в PDF/сканах
-when_not_to_use: договоры, служебные записки
+description: >
+  Обработка закрывающего документа подрядчика: распознавание, извлечение
+  позиций, сверка со ставками договора, проверка расхождений специалистом,
+  формирование акта и подпись утверждающим.
+when_to_use: поток входящих актов КС-2/КС-3 и УПД в PDF или сканах
+when_not_to_use: >
+  договоры и служебные записки; документы без договора для сверки;
+  уже подписанные акты
+examples:
+  - "Обработай акт КС-2 по договору за март"
+  - "Проверь УПД от подрядчика и подготовь к подписи"
+  - "Согласуй договор подряда"          # неподходящий: не закрывающий документ
+  - "Перепроверь подписанный акт"       # неподходящий: акт уже подписан
 
 trigger:
   mode: operator
 
-graph: graph.py:build
+graph: worker.app.graphs.document_processing:build_document_processing_graph
 state: schemas/state.json
 
 composition:
   nodes:
-    - id: ocr
-      type: tool
-      ref: ocr.paddle.batch@1.2.0
-    - id: extract
-      type: llm
-      output: schemas/extract.json
-    - id: review
+    - {id: load_and_ocr, type: algorithm, ref: ocr.paddle.batch@1.2.0}
+    - {id: extract_positions, type: llm, output: schemas/extract.json}
+    - {id: match_rates, type: algorithm, ref: finance.rates.match@1.0.0}
+    - id: specialist_review_prepare
+      type: algorithm
+      internal: true
+      entrypoint: worker.app.graphs.document_processing:specialist_review_prepare
+    - id: specialist_review_interrupt
       type: hitl
       mode: edit
-      form: a2ui/editable-draft
+      form: a2ui/diff
       resume: schemas/review_feedback.json
-    - id: post
+    - id: generate_output
       type: algorithm
-      ref: arm.create_document@2.0.0
+      internal: true
+      entrypoint: worker.app.graphs.document_processing:generate_output
+    - id: approver_sign_prepare
+      type: algorithm
+      internal: true
+      entrypoint: worker.app.graphs.document_processing:approver_sign_prepare
+    - id: approver_sign_interrupt
+      type: hitl
+      mode: approve
+      form: a2ui/approve
+      resume: schemas/approve_sign.json
+    - id: finalize
+      type: algorithm
+      internal: true
+      entrypoint: worker.app.graphs.document_processing:finalize
   edges:
-    - from: ocr
-      to: extract
-    - from: extract
-      to: review
-    - from: review
-      to: post
-      if: 'state.review_action == "approve"'
-    - from: review
-      to: extract
-      if: 'state.review_action == "modify"'
+    - {from: START, to: load_and_ocr}
+    - {from: load_and_ocr, to: extract_positions}
+    - {from: extract_positions, to: match_rates}
+    - {from: match_rates, to: specialist_review_prepare}
+    - from: specialist_review_prepare
+      to: specialist_review_interrupt
+      if: 'state.specialist_decision.auto != true'
+    - from: specialist_review_prepare
+      to: generate_output
+      if: 'state.specialist_decision.auto == true'
+    - from: specialist_review_interrupt
+      to: generate_output
+      if: 'state.specialist_decision.approved == true'
+    - from: specialist_review_interrupt
+      to: finalize
+      if: 'state.specialist_decision.approved != true'
+    - from: generate_output
+      to: approver_sign_prepare
+      if: 'state.status != "failed"'
+    - from: generate_output
+      to: finalize
+      if: 'state.status == "failed"'
+    - {from: approver_sign_prepare, to: approver_sign_interrupt}
+    - {from: approver_sign_interrupt, to: finalize}
+    - {from: finalize, to: END}
 
 requires:
-  model_profiles: ["local-reasoning-70b", "local-coder-32b"]
-  corp: [vm4.read, arm.write]
-  tools: [ocr.paddle.batch]
+  model_profiles: ["local-reasoning-70b", "local-coder-32b", "ocr-paddle"]
+  corp: [vm4.read]
+  tools: [ocr.paddle.batch, finance.rates.match]
 
 sla:
   hitl_horizon_days: 30
   max_run_minutes: 60
+  max_parallel_runs: 10
 
 policy_lint:
   side_effect_requires_hitl: true
@@ -64,5 +125,10 @@ policy_lint:
 
 audit:
   points: [hitl, corp-access, model-selection]
-
 trace_tags: [invoice, accounting]
+
+rollout:
+  pilot_metrics:
+    - доля актов, прошедших без ручных правок
+    - время от загрузки документа до подписи
+    - доля позиций с расхождением цены

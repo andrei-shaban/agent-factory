@@ -1,0 +1,61 @@
+# vm2/manifests/algorithms/rates-match.yaml
+# Манифест алгоритма сверки позиций со ставками договора. Источник контракта —
+# SSOT §3.7.3 (Production Blueprint v5.3.1). Читается воркером через bind-mount.
+# Пара (id, version) immutable: изменение — только новой версией.
+#
+# Класс corp-read, исполнение worker (решение): чтение ставок из ВМ №4 по mTLS
+# выполняет воркер, лёгкая детерминированная сверка идёт там же, без подъёма
+# песочницы. Правило уточняется в SSOT §3.7.3; поля sandbox-образа и deps не
+# применяются. Доступ к корпоративным данным логируется и трейсится (§5.7).
+#
+# kind: algorithm (решение): отдельный kind: tool не вводится; узел сценария
+# type: algorithm ссылается на этот манифест.
+#
+# Отклонение от целевой схемы: логика пока живёт в узле графа и не вынесена в
+# переиспользуемую библиотеку; entrypoint указывает фактическое место исполнения.
+
+id: finance.rates.match
+version: 1.0.0
+kind: algorithm
+owner: andrei-shaban
+lifecycle: active
+
+access_group: fab-accounting
+visibility: public
+
+class: corp-read
+execution: worker
+
+io:
+  input: schemas/rates-match.in.json
+  output: schemas/rates-match.out.json
+  units:
+    money: RUB
+    precision: 2
+    price_tolerance: 0.01
+    name_match_threshold: 0.75
+  locale: ru-RU
+  format: {date: ISO-8601}
+
+entrypoint: worker.app.graphs.document_processing:match_rates
+runtime:
+  limits: {timeout_s: 30}
+
+llm:
+  name: match_contract_rates
+  description: >
+    Сопоставляет извлечённые позиции документа со ставками договора и
+    находит расхождения по цене. Возвращает ставки, итог сверки по каждой
+    позиции и список расхождений для формы проверки.
+  when_to_use: после извлечения позиций, перед формой проверки расхождений
+  when_not_to_use: документ без договора; повторная сверка уже подписанного акта
+  examples: [golden/case-01.json, golden/case-02.json, golden/negative-01.json]
+
+tests:
+  golden: golden/
+  selection: selection/queries.jsonl
+  eval_model: local-default
+
+audit:
+  log_inputs: hash
+trace_tags: [rates, corp-access]
