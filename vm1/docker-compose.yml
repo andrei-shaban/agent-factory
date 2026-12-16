@@ -26,7 +26,7 @@ services:
       - ./rendered/langfuse-ingest.conf:/etc/nginx/conf.d/langfuse-ingest.conf:ro
       - ../certs/ca/corp-ca.crt:/etc/nginx/certs/ca.crt:ro
       - ./spa/dist:/usr/share/nginx/html:ro
-      - ./rendered/scenarios.json:/usr/share/nginx/html/scenarios.json:ro
+      - ./rendered/scenarios.json:/usr/share/nginx/static/scenarios.json:ro
       - nginx-cache:/var/cache/nginx
       - nginx-logs:/var/log/nginx
     environment:

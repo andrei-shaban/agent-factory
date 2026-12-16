@@ -11,9 +11,10 @@ lease-heartbeat на время долгих HITL-пауз, публикация
 до сборки контекста модели. Отказ завершает ран статусом FAILED, причина и
 группы фиксируются в записи рана, в ленту уходит RUN_ERROR. Граф не запускается.
 
-Пауза детектится по ключу __interrupt__ в результате ainvoke (именно его
+Пауза детектится по ключу interrupt в результате ainvoke (именно его
 возвращает LangGraph при interrupt()); селектор берёт актуальный
 interrupt_id из состояния рана. Терминальный статус освобождает thread_locks.
+
 trace_id генерируется в registry из run_id.
 """
 
@@ -45,7 +46,9 @@ HEARTBEAT_INTERVAL_SECONDS = 60
 STALE_LOCK_TTL = timedelta(minutes=5)
 
 
-@broker.on_startup
+# taskiq 0.13 API: lifecycle-хуки регистрируются через on_event("startup"/"shutdown").
+# Прежний декоратор on_startup был удалён до 0.11 и в текущей версии отсутствует.
+@broker.on_event("startup")
 async def _load_manifest_index() -> None:
     """Индекс манифестов строится при старте воркера (SSOT §3.7.1, DoD §5.2)."""
     count = manifest_index.load()
@@ -137,14 +140,14 @@ async def _run_access_context(run_id: str) -> Dict[str, Any]:
                 (run_id,),
             )
             row = await cur.fetchone()
-    if not row:
-        return {}
-    payload = row[2] if isinstance(row[2], dict) else {}
-    return {
-        "scenario_id": row[0],
-        "scenario_version": row[1],
-        "groups": payload.get("groups") or [],
-    }
+            if not row:
+                return {}
+            payload = row[2] if isinstance(row[2], dict) else {}
+            return {
+                "scenario_id": row[0],
+                "scenario_version": row[1],
+                "groups": payload.get("groups") or [],
+            }
 
 
 async def _record_access_denied(
@@ -153,6 +156,7 @@ async def _record_access_denied(
     """Отказ фиксируется в записи рана (§5.7) и уходит в ленту как RUN_ERROR."""
     logger.warning("Access denied", run_id=run_id, thread_id=thread_id, reason=reason, **details)
     await _update_run_status(run_id, "FAILED", error=reason)
+
     settings = get_settings()
     url = _normalize_pg_url(settings.postgres_runtime_url)
     try:
@@ -164,6 +168,7 @@ async def _record_access_denied(
                 )
     except Exception as e:
         logger.error("Failed to record access denial", run_id=run_id, error=str(e))
+
     try:
         await event_bus.publish_run_failed(thread_id, run_id, reason)
     except Exception as e:
@@ -189,7 +194,6 @@ async def _enforce_scenario_access(
             {"user_groups": groups},
         )
         return False
-
     try:
         scenario = manifest_index.scenario(scenario_id, scenario_version)
     except ManifestError as e:
@@ -198,7 +202,6 @@ async def _enforce_scenario_access(
             {"scenario_id": scenario_id, "user_groups": groups},
         )
         return False
-
     if scenario is None:
         await _record_access_denied(
             run_id, thread_id,
@@ -206,7 +209,6 @@ async def _enforce_scenario_access(
             {"scenario_id": scenario_id, "scenario_version": scenario_version, "user_groups": groups},
         )
         return False
-
     try:
         manifest_index.require_access(scenario, groups)
     except AccessDenied as e:
@@ -220,13 +222,12 @@ async def _enforce_scenario_access(
             },
         )
         return False
-
     return True
 
 
 async def _finalize_run(run_id: str, thread_id: str, final_state: Dict[str, Any]) -> Dict[str, Any]:
-    # LangGraph возвращает ожидающие прерывания под ключом __interrupt__.
-    if final_state.get("__interrupt__"):
+    # LangGraph возвращает ожидающие прерывания под ключом `interrupt`.
+    if final_state.get("interrupt"):
         interrupt_id = (
             final_state.get("approver_interrupt_id")
             if final_state.get("specialist_decision")
@@ -237,6 +238,7 @@ async def _finalize_run(run_id: str, thread_id: str, final_state: Dict[str, Any]
             "status": "waiting_human", "run_id": run_id, "thread_id": thread_id,
             "interrupt_id": interrupt_id,
         }
+
     status = final_state.get("status", "unknown")
     final_status = "SUCCEEDED" if status in SUCCESS_STATUSES else "FAILED"
     await _update_run_status(run_id, final_status)
@@ -376,8 +378,10 @@ async def execute_sandbox_tool(
     """Выполнение инструмента в изолированной песочнице (gVisor/runsc, §3.2)."""
     log = logger.bind(run_id=run_id, tool=tool_name, image=toolset_image)
     log.info("Starting sandbox execution")
+
     settings = get_settings()
     sandbox = SandboxClient(settings)
+
     try:
         input_files = {"payload.json": json.dumps(payload, ensure_ascii=False).encode("utf-8")}
         result: SandboxResult = await sandbox.execute_tool(
@@ -386,6 +390,7 @@ async def execute_sandbox_tool(
             input_files=input_files,
             env={"RUN_ID": run_id, "TOOL_NAME": tool_name},
         )
+
         if result.success:
             from worker.app.integrations import s3_client
 
@@ -401,11 +406,13 @@ async def execute_sandbox_tool(
                 "status": "succeeded", "tool": tool_name,
                 "artifacts": artifact_urls, "stdout": result.stdout[:1000],
             }
+
         return {
             "status": "failed", "tool": tool_name,
             "error": result.error_message or result.stderr[:500],
             "exit_code": result.exit_code,
         }
+
     except Exception as e:
         log.error("Sandbox execution error", error=str(e), exc_info=True)
         return {"status": "failed", "tool": tool_name, "error": str(e)}

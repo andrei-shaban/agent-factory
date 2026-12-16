@@ -9,8 +9,10 @@
  * Ключевые ограничения:
  *  - фильтр по группам — только отображение; принуждение доступа выполняет
  *    воркер при запуске (§18), поэтому скрытая карточка не является защитой;
- *  - запуск отправляет каноническую запись AG-UI: выбор сценария и версии
- *    уходит в forwardedProps, principal берётся периметром из заголовков;
+ *  - запуск собирает параметры сценария: ключ документа, вид документа и
+ *    договор обязательны по схеме состояния; пустое состояние не отправляется;
+ *  - выбор сценария и версии уходит в forwardedProps,principal берётся
+ *    периметром из заголовков, клиентом не задаётся;
  *  - поток запуска не читается здесь: тело ответа отменяется сразу после
  *    заголовков, ран продолжает исполняться на воркере, а ленту владеет
  *    страница рана через GET /api/runs/{id}/events — второго источника
@@ -33,10 +35,26 @@ import { ROUTES } from '@/router'
 type LifecycleFilter = 'all' | 'active' | 'deprecated'
 type SortMode = 'id' | 'version'
 
+interface LaunchParams {
+  document_key: string
+  document_type: string
+  contract_id: string
+}
+
+const EMPTY_PARAMS: LaunchParams = { document_key: '', document_type: '', contract_id: '' }
+
 const controlClass = cn(
   'min-h-11 rounded-md border border-border bg-card px-3 py-2 text-[13px]',
   'text-foreground transition-colors hover:bg-accent focus-visible:bg-card md:min-h-9',
 )
+
+const primaryClass = cn(
+  controlClass,
+  'inline-flex items-center justify-center gap-2 border-primary bg-primary',
+  'font-bold text-primary-foreground hover:brightness-110 disabled:opacity-50',
+)
+
+const secondaryClass = cn(controlClass, 'font-bold disabled:opacity-50')
 
 function compareVersions(a: string, b: string): number {
   const left = a.split('.').map(Number)
@@ -53,7 +71,10 @@ function compareVersions(a: string, b: string): number {
  * постановка задачи на воркере происходит до отдачи потока, отмена чтения
  * не отменяет ран (для отмены есть отдельный эндпоинт).
  */
-async function launchScenario(scenario: ScenarioIndexEntry): Promise<string> {
+async function launchScenario(input: {
+  scenario: ScenarioIndexEntry
+  params: LaunchParams
+}): Promise<string> {
   const runId = crypto.randomUUID()
   const threadId = crypto.randomUUID()
 
@@ -69,10 +90,17 @@ async function launchScenario(scenario: ScenarioIndexEntry): Promise<string> {
       threadId,
       runId,
       messages: [],
-      state: {},
+      state: {
+        document_key: input.params.document_key.trim(),
+        document_type: input.params.document_type.trim(),
+        contract_id: input.params.contract_id.trim(),
+      },
       tools: [],
       context: {},
-      forwardedProps: { scenarioId: scenario.id, scenarioVersion: scenario.version },
+      forwardedProps: {
+        scenarioId: input.scenario.id,
+        scenarioVersion: input.scenario.version,
+      },
     }),
   })
 
@@ -109,6 +137,47 @@ function Tag({ label, value }: { label: string; value: string }) {
   )
 }
 
+function LaunchField({
+  id,
+  label,
+  placeholder,
+  value,
+  invalid,
+  requiredHint,
+  onChange,
+}: {
+  id: string
+  label: string
+  placeholder: string
+  value: string
+  invalid: boolean
+  requiredHint: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <div className="grid gap-1.5">
+      <label htmlFor={id} className="text-[12px] font-semibold">
+        {label}
+      </label>
+      <input
+        id={id}
+        type="text"
+        className={cn(controlClass, 'w-full', invalid && 'border-destructive')}
+        value={value}
+        placeholder={placeholder}
+        aria-invalid={invalid}
+        aria-describedby={invalid ? `${id}-error` : undefined}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {invalid && (
+        <span id={`${id}-error`} className="text-[11px] font-semibold text-destructive">
+          {requiredHint}
+        </span>
+      )}
+    </div>
+  )
+}
+
 export default function CatalogPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -117,12 +186,19 @@ export default function CatalogPage() {
   const [lifecycle, setLifecycle] = useState<LifecycleFilter>('all')
   const [sort, setSort] = useState<SortMode>('id')
 
+  const [launchTarget, setLaunchTarget] = useState<ScenarioIndexEntry | null>(null)
+  const [params, setParams] = useState<LaunchParams>(EMPTY_PARAMS)
+  const [touched, setTouched] = useState(false)
+
   const scenarios = useQuery({ ...scenariosQueryOptions, queryFn: getScenarios })
   const profile = useQuery({ queryKey: queryKeys.me, queryFn: getMe })
 
   const launch = useMutation({
     mutationFn: launchScenario,
     onSuccess: (runId) => {
+      setLaunchTarget(null)
+      setParams(EMPTY_PARAMS)
+      setTouched(false)
       void queryClient.invalidateQueries({ queryKey: ['runs'] })
       navigate(ROUTES.run(runId))
     },
@@ -150,6 +226,32 @@ export default function CatalogPage() {
 
   const isLoading = scenarios.isPending || profile.isPending
   const failed = scenarios.isError || profile.isError
+
+  const missing = {
+    document_key: params.document_key.trim() === '',
+    document_type: params.document_type.trim() === '',
+    contract_id: params.contract_id.trim() === '',
+  }
+  const canSubmit = !missing.document_key && !missing.document_type && !missing.contract_id
+
+  function openLaunch(scenario: ScenarioIndexEntry) {
+    launch.reset()
+    setLaunchTarget(scenario)
+    setParams(EMPTY_PARAMS)
+    setTouched(false)
+  }
+
+  function closeLaunch() {
+    if (launch.isPending) return
+    setLaunchTarget(null)
+    setTouched(false)
+  }
+
+  function submitLaunch() {
+    setTouched(true)
+    if (!launchTarget || !canSubmit) return
+    launch.mutate({ scenario: launchTarget, params })
+  }
 
   return (
     <div className="grid gap-4">
@@ -212,13 +314,6 @@ export default function CatalogPage() {
         </div>
       </div>
 
-      {launch.isError && (
-        <p className="banner" data-tone="danger" role="alert">
-          <span className="font-bold">{t('catalog.launch_failed')}</span>
-          <span className="num text-left">{(launch.error as Error).message}</span>
-        </p>
-      )}
-
       {failed ? (
         <div className="error-boundary" role="alert">
           <div className="error-boundary-title">{t('states.error')}</div>
@@ -231,7 +326,7 @@ export default function CatalogPage() {
               void scenarios.refetch()
               void profile.refetch()
             }}
-            className={cn(controlClass, 'font-bold')}
+            className={secondaryClass}
           >
             {t('common.retry')}
           </button>
@@ -269,7 +364,6 @@ export default function CatalogPage() {
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {shown.map((s) => {
             const deprecated = s.lifecycle === 'deprecated'
-            const busy = launch.isPending && launch.variables?.id === s.id
             return (
               <article
                 key={`${s.id}@${s.version}`}
@@ -324,24 +418,14 @@ export default function CatalogPage() {
                       )}
                     </>
                   ) : (
-                    <button
-                      type="button"
-                      disabled={launch.isPending}
-                      onClick={() => launch.mutate(s)}
-                      className={cn(
-                        controlClass,
-                        'border-primary bg-primary font-bold text-primary-foreground',
-                        'hover:brightness-110 disabled:opacity-50',
-                      )}
-                    >
-                      {busy && <span className="spinner mr-2 align-middle" aria-hidden="true" />}
-                      {busy ? t('catalog.launching') : t('catalog.launch')}
+                    <button type="button" onClick={() => openLaunch(s)} className={primaryClass}>
+                      {t('catalog.launch')}
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => navigate(ROUTES.history)}
-                    className={cn(controlClass, 'font-bold')}
+                    className={secondaryClass}
                   >
                     {t('catalog.history')}
                   </button>
@@ -349,6 +433,81 @@ export default function CatalogPage() {
               </article>
             )
           })}
+        </div>
+      )}
+
+      {launchTarget && (
+        <div className="dialog-backdrop" role="presentation" onClick={closeLaunch}>
+          <form
+            className="dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="launch-title"
+            onClick={(event) => event.stopPropagation()}
+            onSubmit={(event) => {
+              event.preventDefault()
+              submitLaunch()
+            }}
+          >
+            <h2 id="launch-title" className="dialog-title">{t('catalog.launch_title')}</h2>
+            <p className="dialog-description">{t('catalog.launch_subtitle')}</p>
+
+            <div className="num mb-4 text-left text-[12px] font-bold">
+              {launchTarget.id}@{launchTarget.version}
+            </div>
+
+            <div className="grid gap-3">
+              <LaunchField
+                id="launch-document-key"
+                label={t('catalog.launch_document_key')}
+                placeholder={t('catalog.launch_document_key_placeholder')}
+                value={params.document_key}
+                invalid={touched && missing.document_key}
+                requiredHint={t('catalog.launch_required')}
+                onChange={(value) => setParams((p) => ({ ...p, document_key: value }))}
+              />
+              <LaunchField
+                id="launch-document-type"
+                label={t('catalog.launch_document_type')}
+                placeholder={t('catalog.launch_document_type_placeholder')}
+                value={params.document_type}
+                invalid={touched && missing.document_type}
+                requiredHint={t('catalog.launch_required')}
+                onChange={(value) => setParams((p) => ({ ...p, document_type: value }))}
+              />
+              <LaunchField
+                id="launch-contract-id"
+                label={t('catalog.launch_contract_id')}
+                placeholder={t('catalog.launch_contract_id_placeholder')}
+                value={params.contract_id}
+                invalid={touched && missing.contract_id}
+                requiredHint={t('catalog.launch_required')}
+                onChange={(value) => setParams((p) => ({ ...p, contract_id: value }))}
+              />
+            </div>
+
+            {launch.isError && (
+              <p className="banner mt-3" data-tone="danger" role="alert">
+                <b>{t('catalog.launch_failed')}</b>
+                <span className="num text-left">{(launch.error as Error).message}</span>
+              </p>
+            )}
+
+            <div className="dialog-actions mt-4">
+              <button
+                type="button"
+                className={secondaryClass}
+                disabled={launch.isPending}
+                onClick={closeLaunch}
+              >
+                {t('common.cancel')}
+              </button>
+              <button type="submit" className={primaryClass} disabled={launch.isPending}>
+                {launch.isPending && <span className="spinner" aria-hidden="true" />}
+                {launch.isPending ? t('catalog.launching') : t('catalog.launch_submit')}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

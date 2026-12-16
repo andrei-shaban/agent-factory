@@ -2,16 +2,23 @@
   "$comment": [
     "vm2/manifests/scenarios/schemas/state.json — состояние графа document_processing.",
     "Закрывает ссылку state: schemas/state.json манифеста сценария (SSOT §3.7.4).",
-    "Состав и обязательность взяты из DocumentState: не-Optional поля обязательны,",
-    "Optional допускают null. Значения status перечислены в описании, но не закрыты",
-    "enum: начальное значение задаёт воркер при постановке задачи и требует сверки.",
     "Разделение источников: document_key, document_type, contract_id подаёт оператор",
-    "при запуске; run_id, thread_id, user_id, status, messages подставляет воркер;",
-    "остальные поля производятся узлами графа.",
+    "при запуске; run_id, thread_id, user_id, scenario_id, scenario_version, user_groups",
+    "подставляет шлюз из записи рана и заголовков периметра; остальные поля",
+    "производятся узлами графа.",
+    "scenario_id и user_groups добавлены по tasks.py: _enforce_scenario_access читает",
+    "их из состояния до сборки контекста модели; без scenario_id запуск отклоняется,",
+    "без групп доступ не вычисляется. Ранее схема их не объявляла и отклоняла по",
+    "additionalProperties: false — запуск не прошёл бы валидацию.",
+    "status и messages выведены из обязательных: tasks.py передаёт initial_state как",
+    "есть и начальный status не выставляет, оба поля производятся узлами графа.",
+    "contract_id сделан обязательным: corp_pg_client.get_rates_for_contract при None",
+    "даёт WHERE contract_id = NULL и пустую выборку без ошибки, все позиции получают",
+    "missing_rate. Отказ должен быть на валидации запуска, а не в форме специалиста.",
+    "Допуск Optional в DocumentState остаётся защитным в коде; контракт строже.",
     "Форма позиции не дублируется: positions и mismatches.position ссылаются на",
     "extract.json по его $id — валидатор обязан зарегистрировать обе схемы.",
-    "Полезная нагрузка HITL-форм не расписывается здесь: её контракт — interfaces.md §8",
-    "(каталог типов форм), второй источник не создаётся.",
+    "Полезная нагрузка HITL-форм не расписывается здесь: её контракт — interfaces.md §8.",
     "JSON не поддерживает комментарии, поэтому тег пути и контекст вынесены в $comment."
   ],
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -24,26 +31,41 @@
     "run_id",
     "thread_id",
     "user_id",
+    "scenario_id",
+    "user_groups",
     "document_key",
     "document_type",
-    "status",
-    "messages"
+    "contract_id"
   ],
   "properties": {
     "run_id": {
       "type": "string",
       "minLength": 1,
-      "description": "Идентификатор прогона. Подставляет воркер; ключ отмены и аудита."
+      "description": "Идентификатор прогона. Подставляет шлюз; ключ отмены и аудита."
     },
     "thread_id": {
       "type": "string",
       "minLength": 1,
-      "description": "Идентификатор потока. Подставляет воркер; ключ advisory-lock и чекпоинтов."
+      "description": "Идентификатор потока. Подставляет шлюз; ключ advisory-lock и чекпоинтов."
     },
     "user_id": {
       "type": "string",
       "minLength": 1,
-      "description": "Принципал из заголовков периметра. Подставляет воркер, клиентом не задаётся."
+      "description": "Принципал из заголовков периметра. Подставляет шлюз, клиентом не задаётся."
+    },
+    "scenario_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Идентификатор сценария из манифеста. Обязателен: запуск возможен только по манифесту, доступ проверяется до сборки контекста модели."
+    },
+    "scenario_version": {
+      "type": ["string", "null"],
+      "description": "Версия сценария. При отсутствии берётся последняя активная; пара id и версия фиксируется в записи рана."
+    },
+    "user_groups": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "AD-группы принципала из заголовков периметра. Подставляет шлюз; предикат видимости и запуска вычисляется по ним."
     },
     "document_key": {
       "type": "string",
@@ -56,8 +78,9 @@
       "description": "Вид закрывающего документа (акт КС-2, КС-3, УПД). Подаётся при запуске."
     },
     "contract_id": {
-      "type": ["string", "null"],
-      "description": "Договор для выборки ставок. Без него сверка не получает эталонных цен."
+      "type": "string",
+      "minLength": 1,
+      "description": "Договор для выборки эталонных ставок. Обязателен: без него сверка не имеет эталона и все позиции дали бы ложное расхождение."
     },
     "ocr_text": {
       "type": ["string", "null"],
@@ -87,9 +110,8 @@
             "description": "Наименование ставки договора для нечёткого сопоставления."
           },
           "price": {
-            "type": "number",
-            "minimum": 0,
-            "description": "Эталонная цена за единицу в рублях."
+            "type": ["number", "string"],
+            "description": "Эталонная цена за единицу в рублях. Строка допустима: числовая колонка приходит из БД как Decimal и сериализуется в строку."
           }
         }
       },
@@ -120,11 +142,20 @@
           },
           "reason": { "enum": ["missing_rate", "mismatched"] },
           "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
-          "expected_price": { "type": "number", "minimum": 0 },
-          "actual_price": { "type": ["number", "null"] },
+          "expected_price": { "type": ["number", "string"] },
+          "actual_price": { "type": ["number", "string", "null"] },
           "difference": { "type": "number", "minimum": 0 },
           "page_number": { "type": ["integer", "null"], "minimum": 1 }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": { "reason": { "const": "mismatched" } },
+              "required": ["reason"]
+            },
+            "then": { "required": ["expected_price", "difference"] }
+          }
+        ]
       },
       "description": "Расхождения для формы сравнения. При отсутствии ставки цены и разница не заполняются."
     },
@@ -136,7 +167,7 @@
         "approved": { "type": "boolean" },
         "auto": {
           "type": "boolean",
-          "description": "Признак автоматического утверждения при отсутствии расхождений."
+          "description": "Признак автоматического утверждения при отсутствии расхождений; форму специалиста пропускает, но не артефакт и подпись."
         },
         "corrections": {
           "type": "array",
@@ -185,7 +216,7 @@
     "status": {
       "type": "string",
       "minLength": 1,
-      "description": "Стадия прогона. Узлы выставляют: ocr_done, positions_extracted, rates_matched, auto_approved, specialist_reviewed, output_generated, approved, rejected, failed. Начальное значение задаёт воркер."
+      "description": "Стадия прогона. Узлы выставляют: ocr_done, positions_extracted, rates_matched, auto_approved, specialist_reviewed, output_generated, approved, rejected, failed. Начальное значение не задаётся: состояние приходит без него."
     },
     "messages": {
       "type": "array",

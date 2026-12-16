@@ -11,12 +11,29 @@ Payload HITL-формы приведён к каноническому конт�
 form_type, mode, schema возобновления, source/extracted/diff. Форма доставляется
 событиями TOOL_CALL_* с именем "a2ui.form"; ключ идемпотентности генерирует
 клиент при отправке решения, поэтому в payload он не передаётся (решение 4).
+
+Топология согласована с манифестом invoice-processing@2.2.0: отсутствие
+расхождений пропускает только форму специалиста, но не формирование артефакта
+и не подпись утверждающего.
+
+Доказательность подписи: правки специалиста применяются до формирования
+артефакта, после чего сверка пересчитывается тем же чистым предикатом. Сводка
+для утверждающего строится из пересчитанного итога — он видит эффект правок.
+
+Правки ограничены редактируемыми полями позиции: номер позиции неизменяем,
+произвольные поля в артефакт не попадают. Перечень объявлен один раз и служит
+и схемой для клиента, и принуждением при применении — разойтись они не могут.
+
+Извлечение: распознанные таблицы подаются модели вместе с текстом (позиции
+закрывающих документов табличные), номер страницы запрашивается для ссылки
+в расхождениях, ответ разбирается со снятием обрамления кода и структурной
+прекондицией по обязательным полям схемы extract.json.
 """
 
 import json
 import operator
 import uuid
-from typing import Annotated, Any, Dict, List, Literal, Optional, TypedDict
+from typing import Annotated, Any, Dict, List, Literal, Optional, Tuple, TypedDict
 
 import structlog
 from langgraph.graph import END, START, StateGraph
@@ -28,6 +45,27 @@ from worker.app.sandbox import SandboxClient
 from worker.app.settings import get_settings
 
 logger = structlog.get_logger()
+
+PRICE_TOLERANCE = 0.01
+NAME_MATCH_THRESHOLD = 0.75
+
+# Обязательные поля позиции по schemas/extract.json. Прекондиция разбора:
+# ловит отсутствие поля до того, как узлы начнут читать его со значением
+# по умолчанию и породят ложное расхождение.
+POSITION_REQUIRED_FIELDS = ("number", "name", "unit", "quantity", "price", "amount")
+
+# Редактируемые поля позиции — единственный источник для схемы возобновления
+# и для принуждения при применении правок. number исключён: это ключ
+# сопоставления правок и итога сверки, его перезапись ломает и то, и другое.
+# Состав и границы повторяют schemas/review_feedback.json.
+POSITION_EDITABLE_SCHEMA: Dict[str, Any] = {
+    "name": {"type": "string", "minLength": 1},
+    "unit": {"type": "string", "minLength": 1},
+    "quantity": {"type": "number", "minimum": 0},
+    "price": {"type": "number", "minimum": 0},
+    "amount": {"type": "number", "minimum": 0},
+    "page": {"type": "integer", "minimum": 1},
+}
 
 SPECIALIST_RESUME_SCHEMA: Dict[str, Any] = {
     "type": "object",
@@ -43,7 +81,12 @@ SPECIALIST_RESUME_SCHEMA: Dict[str, Any] = {
                 "required": ["position_number", "values"],
                 "properties": {
                     "position_number": {"type": ["string", "integer"]},
-                    "values": {"type": "object"},
+                    "values": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "minProperties": 1,
+                        "properties": POSITION_EDITABLE_SCHEMA,
+                    },
                 },
             },
         },
@@ -82,7 +125,7 @@ class DocumentState(TypedDict):
     messages: Annotated[List[Dict[str, Any]], operator.add]
 
 
-async def load_and_ocr(state: DocumentState)  -> dict[str, Any]:
+async def load_and_ocr(state: DocumentState) -> dict[str, Any]:
     run_id, thread_id = state["run_id"], state["thread_id"]
     node_name = "load_and_ocr"
     log = logger.bind(run_id=run_id, node=node_name)
@@ -113,17 +156,66 @@ async def load_and_ocr(state: DocumentState)  -> dict[str, Any]:
         raise
 
 
-async def extract_positions(state: DocumentState)  -> dict[str, Any]:
+def _parse_positions_payload(raw: str) -> List[Dict[str, Any]]:
+    """
+    Разбор ответа модели: снятие обрамления кода и структурная прекондиция.
+
+    Модель может обернуть JSON в fences или добавить прозу, поэтому берётся
+    первый JSON-массив. Полная валидация типов и ограничений выполняется по
+    схеме extract.json отдельным валидатором; здесь проверяются только форма
+    контейнера и наличие обязательных полей — чтобы отсутствие цены не
+    превратилось в ноль и ложное расхождение со ставкой.
+    """
+    text = raw.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+
+    start, end = text.find("["), text.rfind("]")
+    if start == -1 or end < start:
+        raise ValueError("Model response does not contain a JSON array of positions")
+
+    parsed = json.loads(text[start : end + 1])
+    if not isinstance(parsed, list) or not parsed:
+        raise ValueError("Model returned no positions")
+
+    for index, item in enumerate(parsed):
+        if not isinstance(item, dict):
+            raise ValueError(f"Position {index} is not an object")
+        missing = [field for field in POSITION_REQUIRED_FIELDS if field not in item]
+        if missing:
+            raise ValueError(f"Position {index} is missing required fields: {', '.join(missing)}")
+
+    return parsed
+
+
+async def extract_positions(state: DocumentState) -> dict[str, Any]:
     run_id, thread_id = state["run_id"], state["thread_id"]
     node_name = "extract_positions"
     log = logger.bind(run_id=run_id, node=node_name)
     await _check_cancellation(run_id)
     await event_bus.publish_node_started(thread_id, run_id, node_name)
     try:
+        tables = state.get("ocr_tables") or []
+        # Позиции закрывающих документов табличные: без таблиц структура теряется.
+        tables_block = (
+            "\n\nРаспознанные таблицы документа (JSON):\n"
+            + json.dumps(tables, ensure_ascii=False)
+            if tables
+            else ""
+        )
         prompt = (
             "Извлеки из текста акта все позиции. Верни JSON-массив объектов с полями: "
-            "number, name, unit, quantity, price, amount. Извлекай строго по данным документа.\n\n"
+            "number, name, unit, quantity, price, amount, page. "
+            "page — номер страницы документа с позицией; если определить нельзя, поле не включай. "
+            "Верни только JSON, без пояснений и обрамления. "
+            "Извлекай строго по данным документа, ничего не домысливай.\n\n"
             f"Текст акта:\n{state['ocr_text']}"
+            f"{tables_block}"
         )
         result = await gpu_chat(
             [
@@ -132,10 +224,11 @@ async def extract_positions(state: DocumentState)  -> dict[str, Any]:
             ],
             temperature=0.0,
         )
-        positions = json.loads(result["choices"][0]["message"]["content"])
-        log.info("Positions extracted", count=len(positions))
+        positions = _parse_positions_payload(result["choices"][0]["message"]["content"])
+        log.info("Positions extracted", count=len(positions), tables_fed=len(tables))
         await event_bus.publish_node_finished(
-            thread_id, run_id, node_name, output={"positions_count": len(positions)}
+            thread_id, run_id, node_name,
+            output={"positions_count": len(positions), "tables_fed": len(tables)},
         )
         return {
             "status": "positions_extracted",
@@ -150,6 +243,55 @@ async def extract_positions(state: DocumentState)  -> dict[str, Any]:
         raise
 
 
+def _fuzzy_match_position(name: str, rates: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    from difflib import SequenceMatcher
+
+    best, best_score = None, 0.0
+    for r in rates:
+        score = SequenceMatcher(None, name.lower(), r["item_name"].lower()).ratio()
+        if score > best_score:
+            best, best_score = r, score
+    return best if best_score >= NAME_MATCH_THRESHOLD else None
+
+
+def _verify_positions(
+    positions: List[Dict[str, Any]],
+    rates: List[Dict[str, Any]],
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    Чистый предикат сверки: итог по каждой позиции и список расхождений.
+
+    Единственное место логики сверки — вызывается и при первичной проверке,
+    и после правок специалиста, чтобы итог и расхождения не расходились.
+    """
+    verification: List[Dict[str, Any]] = []
+    mismatches: List[Dict[str, Any]] = []
+
+    for pos in positions:
+        matched = _fuzzy_match_position(pos["name"], rates)
+        if matched is None:
+            mismatches.append({"position": pos, "reason": "missing_rate", "confidence": 0.0})
+            verification.append({"position_number": pos["number"], "status": "missing_rate"})
+            continue
+
+        price_diff = abs(float(pos.get("price", 0)) - float(matched["price"]))
+        if price_diff > PRICE_TOLERANCE:
+            mismatches.append({
+                "position": pos,
+                "expected_price": matched["price"],
+                "actual_price": pos.get("price"),
+                "difference": price_diff,
+                "reason": "mismatched",
+                "confidence": 0.9,
+                "page_number": pos.get("page"),
+            })
+            verification.append({"position_number": pos["number"], "status": "mismatched"})
+        else:
+            verification.append({"position_number": pos["number"], "status": "matched"})
+
+    return verification, mismatches
+
+
 async def match_rates(state: DocumentState) -> dict[str, Any]:
     run_id, thread_id = state["run_id"], state["thread_id"]
     node_name = "match_rates"
@@ -157,31 +299,8 @@ async def match_rates(state: DocumentState) -> dict[str, Any]:
     await _check_cancellation(run_id)
     await event_bus.publish_node_started(thread_id, run_id, node_name)
     try:
-        contract_id = state.get("contract_id")
-        verification: List[Dict[str, Any]] = []
-        mismatches: List[Dict[str, Any]] = []
-        rates = await corp_rates(contract_id)
-
-        for pos in state["positions"]:
-            matched = _fuzzy_match_position(pos["name"], rates)
-            if matched is None:
-                mismatches.append({"position": pos, "reason": "missing_rate", "confidence": 0.0})
-                verification.append({"position_number": pos["number"], "status": "missing_rate"})
-            else:
-                price_diff = abs(float(pos.get("price", 0)) - float(matched["price"]))
-                if price_diff > 0.01:
-                    mismatches.append({
-                        "position": pos,
-                        "expected_price": matched["price"],
-                        "actual_price": pos.get("price"),
-                        "difference": price_diff,
-                        "reason": "mismatched",
-                        "confidence": 0.9,
-                        "page_number": pos.get("page"),
-                    })
-                    verification.append({"position_number": pos["number"], "status": "mismatched"})
-                else:
-                    verification.append({"position_number": pos["number"], "status": "matched"})
+        rates = await corp_rates(state.get("contract_id"))
+        verification, mismatches = _verify_positions(state["positions"], rates)
 
         await event_bus.publish_node_finished(
             thread_id, run_id, node_name,
@@ -200,17 +319,6 @@ async def match_rates(state: DocumentState) -> dict[str, Any]:
         log.error("Rate matching failed", error=str(e))
         await event_bus.publish_error(thread_id, run_id, e, node_name=node_name)
         raise
-
-
-def _fuzzy_match_position(name: str, rates: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    from difflib import SequenceMatcher
-
-    best, best_score = None, 0.0
-    for r in rates:
-        score = SequenceMatcher(None, name.lower(), r["item_name"].lower()).ratio()
-        if score > best_score:
-            best, best_score = r, score
-    return best if best_score >= 0.75 else None
 
 
 async def specialist_review_prepare(state: DocumentState) -> dict[str, Any]:
@@ -256,9 +364,6 @@ async def specialist_review_interrupt(state: DocumentState) -> dict[str, Any]:
     log = logger.bind(run_id=run_id, node="specialist_review_interrupt")
     await _check_cancellation(run_id)
 
-    if state.get("specialist_decision", {}).get("auto"):
-        return state
-
     interrupt_id = state.get("specialist_interrupt_id")
     form_data = state.get("specialist_form_data")
     if not interrupt_id or not form_data:
@@ -288,6 +393,10 @@ async def generate_output(state: DocumentState) -> dict[str, Any]:
         final_positions = _apply_specialist_corrections(
             state["positions"], state.get("specialist_decision", {})
         )
+        # Сверка пересчитывается после правок: артефакт и сводка для подписи
+        # обязаны отражать исправленные позиции, а не исходное извлечение.
+        verification, mismatches = _verify_positions(final_positions, state.get("rates") or [])
+
         result = await sandbox.execute_tool(
             image=settings.toolset_image_excel,
             cmd=["python", "/app/tools/generate_sap_template.py"],
@@ -321,10 +430,18 @@ async def generate_output(state: DocumentState) -> dict[str, Any]:
         )
         await event_bus.publish_node_finished(
             thread_id, run_id, node_name,
-            output={"artifact_key": output_key, "size": len(output_bytes)},
+            output={
+                "artifact_key": output_key,
+                "size": len(output_bytes),
+                "mismatches_after_corrections": len(mismatches),
+            },
         )
+        log.info("Output generated", artifact_key=output_key, remaining_mismatches=len(mismatches))
         return {
             "status": "output_generated",
+            "positions": final_positions,
+            "verification": verification,
+            "mismatches": mismatches,
             "output_artifact_key": output_key,
             "messages": [{"role": "assistant", "content": "Шаблон SAP сформирован"}],
         }
@@ -336,14 +453,39 @@ async def generate_output(state: DocumentState) -> dict[str, Any]:
         raise
 
 
-def _apply_specialist_corrections(positions, decision):
-    if not decision.get("corrections"):
+def _apply_specialist_corrections(
+    positions: List[Dict[str, Any]],
+    decision: Dict[str, Any],
+) -> List[Dict[str, Any]]:
+    """
+    Применение правок специалиста с принуждением контракта.
+
+    Отказ явный, а не молчаливый: пустая правка, запрещённое поле или
+    несуществующий номер позиции раньше проходили без следа и терялись.
+    Перечень разрешённых полей берётся из той же схемы, что уходит клиенту.
+    """
+    corrections = decision.get("corrections") or []
+    if not corrections:
         return positions
+
     corrected = [dict(p) for p in positions]
-    for corr in decision["corrections"]:
-        for p in corrected:
-            if p["number"] == corr["position_number"]:
-                p.update(corr["values"])
+    for corr in corrections:
+        values = corr.get("values") or {}
+        if not values:
+            raise ValueError("Correction contains no fields to change")
+
+        forbidden = sorted(key for key in values if key not in POSITION_EDITABLE_SCHEMA)
+        if forbidden:
+            raise ValueError(f"Correction may not modify fields: {', '.join(forbidden)}")
+
+        target = corr.get("position_number")
+        matched = [p for p in corrected if p["number"] == target]
+        if not matched:
+            raise ValueError(f"Correction targets unknown position: {target}")
+
+        for position in matched:
+            position.update(values)
+
     return corrected
 
 
@@ -366,6 +508,7 @@ async def approver_sign_prepare(state: DocumentState) -> dict[str, Any]:
             "schema": APPROVER_RESUME_SCHEMA,
             "output_artifact": state["output_artifact_key"],
             "summary": _build_summary(state),
+            "diff": state.get("mismatches") or [],
             "allowed_actions": ["sign", "reject"],
         }
         interrupt_id = str(uuid.uuid4())
@@ -428,8 +571,10 @@ async def finalize(state: DocumentState) -> dict[str, Any]:
         raise
 
 
-def route_after_specialist_prepare(state) -> Literal["specialist_review_interrupt", "finalize"]:
-    return "finalize" if state.get("specialist_decision", {}).get("auto") else "specialist_review_interrupt"
+def route_after_specialist_prepare(state) -> Literal["specialist_review_interrupt", "generate_output"]:
+    # Отсутствие расхождений пропускает только форму специалиста: артефакт и
+    # подпись обязательны на любом пути (манифест invoice-processing@2.2.0).
+    return "generate_output" if state.get("specialist_decision", {}).get("auto") else "specialist_review_interrupt"
 
 
 def route_after_review(state) -> Literal["generate_output", "finalize"]:

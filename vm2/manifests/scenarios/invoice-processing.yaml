@@ -2,27 +2,27 @@
 # Манифест эталонного сценария. Источник контракта — SSOT §3.7.4 (Production
 # Blueprint v5.3.1). Читается воркером через bind-mount (in-memory индекс) и
 # генератором init_project.py для лёгкого индекса scenarios.json (§3.7.1).
-# Пара (id, version) immutable после регистрации.
+# Пара (id, version) immutable: любое изменение — только новой версией.
 #
-# Согласовано с графом document_processing по решениям:
-#  - finalize описан как type: algorithm (внутренний алгоритм финализации);
-#    новые типы узлов не вводятся;
-#  - парные HITL-узлы разведены: *_prepare — внутренний шаг (type: algorithm),
-#    *_interrupt — точка остановки (type: hitl) с привязкой к форме;
-#  - arm.create_document удалён: проведения в АРМ в графе нет.
+# Согласовано с графом document_processing.py:
+#  - 9 узлов графа декларируются явно; внутренние шаги (подготовка HITL,
+#    interrupt, финализация) объявлены с internal: true и entrypoint, без ref
+#    на внешний манифест алгоритма — они не переиспользуются вне сценария;
+#  - finalize описан как type: algorithm (решение 2), новые типы узлов не вводятся;
+#  - парные HITL-узлы (решение 3): *_prepare — type: algorithm, internal: true;
+#    *_interrupt — type: hitl с привязкой к форме и схеме возобновления;
+#  - arm.create_document удалён (решение 4): проведения в АРМ в графе нет;
+#  - формы HITL — a2ui/diff и a2ui/approve, оба зарегистрированы в каталоге
+#    типов форм interfaces.md §8;
+#  - graph: указывает на реальный build_document_processing_graph в модуле графа.
 #
-# Внутренние шаги помечены internal: true и несут entrypoint вместо ref:
-# манифеста алгоритма у них нет, сверка проверяет их наличие в графе.
-#
-# ВНИМАНИЕ: одно ребро отличается от текущего графа. Автоутверждение направлено
-# на generate_output, а не на finalize: в графе route_after_specialist_prepare
-# при отсутствии расхождений уходит в finalize, минуя формирование акта и
-# подпись, и ран помечается успешным без артефакта. Манифест задаёт целевой
-# контракт; граф требует правки одной строки, иначе двусторонняя сверка упадёт.
-#
-# Ожидает данных: манифест инструмента generate_sap_template (нужен дайджест
-# toolset_image_excel@sha256:…). До его регистрации generate_output описан как
-# внутренний шаг, а образ песочницы берётся из настроек воркера.
+# Ожидает данных:
+#  - generate_output — внутренний шаг, использующий песочницу с образом
+#    toolset_image_excel (параметр Settings). Дайджест образа @sha256:... не
+#    задан; по его получению создаётся отдельный манифест алгоритма
+#    finance.sap_template.generate (class: pure, execution: sandbox), а узел
+#    generate_output переключается на ref вместо entrypoint. До того образ
+#    задаётся через переменную окружения воркера.
 
 id: invoice-processing
 version: 2.2.0
@@ -32,12 +32,13 @@ lifecycle: active
 access_group: fab-accounting
 
 description: >
-  Обработка закрывающего документа подрядчика: распознавание, извлечение
-  позиций, сверка со ставками договора, проверка расхождений специалистом,
-  формирование акта и подпись утверждающим.
-when_to_use: поток входящих актов КС-2/КС-3 и УПД в PDF или сканах
+  Обработка входящего закрывающего документа (акты КС-2/КС-3, УПД): распознавание,
+  извлечение позиций, сверка со ставками договора, проверка расхождений
+  специалистом с возможностью правок, формирование шаблона SAP и подпись
+  утверждающим.
+when_to_use: поток входящих закрывающих документов в PDF или сканах, привязанных к договору
 when_not_to_use: >
-  договоры и служебные записки; документы без договора для сверки;
+  договоры и служебные записки; документы без договора для сверки ставок;
   уже подписанные акты
 examples:
   - "Обработай акт КС-2 по договору за март"
@@ -53,9 +54,9 @@ state: schemas/state.json
 
 composition:
   nodes:
-    - {id: load_and_ocr, type: algorithm, ref: ocr.paddle.batch@1.2.0}
-    - {id: extract_positions, type: llm, output: schemas/extract.json}
-    - {id: match_rates, type: algorithm, ref: finance.rates.match@1.0.0}
+    - {id: load_and_ocr,           type: algorithm, ref: ocr.paddle.batch@1.2.0}
+    - {id: extract_positions,      type: llm,       output: schemas/extract.json}
+    - {id: match_rates,            type: algorithm, ref: finance.rates.match@1.0.0}
     - id: specialist_review_prepare
       type: algorithm
       internal: true

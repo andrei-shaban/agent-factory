@@ -15,8 +15,10 @@
  *  - хардкод строк в компонентах запрещён;
  *  - RTL в текущем скоупе не поддерживается (§14).
  *
- * Группы страниц пополняются вместе с самими страницами: добавлены catalog,
- * history, run и hitl — словарь покрывает все экраны каркаса v1.
+ * Группы страниц пополняются вместе с самими страницами: catalog, history,
+ * run, hitl покрывают все экраны каркаса v1. Добавлены ключи формы запуска:
+ * состояние сценария требует ключ документа, вид документа и договор,
+ * поэтому запуск собирает параметры, а не отправляет пустое состояние.
  */
 
 import i18n from 'i18next'
@@ -97,6 +99,17 @@ const ru = {
       launch: 'Запустить',
       launching: 'Запуск…',
       launch_failed: 'Не удалось запустить сценарий',
+      launch_title: 'Запуск сценария',
+      launch_subtitle:
+        'Параметры уходят в состояние прогона. Доступ и корректность проверяются на воркере до сборки контекста модели.',
+      launch_document_key: 'Ключ документа в хранилище',
+      launch_document_key_placeholder: 'documents/2026/act-1048576.pdf',
+      launch_document_type: 'Вид документа',
+      launch_document_type_placeholder: 'КС-2, КС-3, УПД',
+      launch_contract_id: 'Договор',
+      launch_contract_id_placeholder: 'Идентификатор договора для сверки ставок',
+      launch_required: 'Обязательное поле',
+      launch_submit: 'Запустить прогон',
       history: 'История',
       version: 'Версия',
       group: 'Группа доступа',
@@ -285,6 +298,17 @@ const en: Resources = {
       launch: 'Launch',
       launching: 'Launching…',
       launch_failed: 'Failed to launch scenario',
+      launch_title: 'Launch scenario',
+      launch_subtitle:
+        'Parameters go into the run state. Access and validity are verified on the worker before the model context is built.',
+      launch_document_key: 'Document key in storage',
+      launch_document_key_placeholder: 'documents/2026/act-1048576.pdf',
+      launch_document_type: 'Document kind',
+      launch_document_type_placeholder: 'KS-2, KS-3, UPD',
+      launch_contract_id: 'Contract',
+      launch_contract_id_placeholder: 'Contract identifier for rate matching',
+      launch_required: 'Required field',
+      launch_submit: 'Start run',
       history: 'History',
       version: 'Version',
       group: 'Access group',
