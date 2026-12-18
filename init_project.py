@@ -57,6 +57,9 @@ VM1_RENDER_FILES = [
     ("keycloak/realm-export.json", "rendered/realm-export.json"),
     ("nginx/nginx.conf", "rendered/nginx.conf"),
     ("nginx/conf.d/langfuse-ingest.conf", "rendered/langfuse-ingest.conf"),
+    ("spa/vite.config.ts", "rendered/spa/vite.config.ts"),
+    ("spa/vitest.config.ts", "rendered/spa/vitest.config.ts"),
+    ("spa/playwright.config.ts", "rendered/spa/playwright.config.ts"),
 ]
 
 VM2_RENDER_FILES = [
@@ -503,6 +506,13 @@ def init_vm1(rotate: bool = False) -> Dict[str, str]:
 
     rendered_dir = VM1_DIR / "rendered"
     rendered_dir.mkdir(parents=True, exist_ok=True)
+
+    spa_env = VM1_DIR / "spa" / ".env"
+    spa_env.write_text(
+        f"BASE_DOMAIN={base_domain}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
 
     success_count = 0
     fail_count = 0

@@ -20,8 +20,14 @@
  */
 
 import { fileURLToPath, URL } from 'node:url'
+import { loadEnv } from 'vite'
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
+
+const env = loadEnv(process.env.NODE_ENV ?? 'test', process.cwd(), '')
+const baseDomain = env.BASE_DOMAIN
+if (!baseDomain) throw new Error('BASE_DOMAIN is missing; run python init_project.py')
+const baseUrl = `https://factory.${baseDomain}`
 
 export default defineConfig({
   plugins: [react()],
@@ -36,7 +42,7 @@ export default defineConfig({
     environment: 'jsdom',
     environmentOptions: {
       jsdom: {
-        url: 'https://factory.corp.example.com/',
+        url: `${baseUrl}/`,
       },
     },
     globals: false,

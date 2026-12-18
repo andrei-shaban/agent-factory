@@ -11,7 +11,7 @@ name: factory-vm1
 
 services:
   nginx:
-    image: nginx:1.31.9-alpine
+    image: nginx:1.31.11-alpine
     container_name: vm1-nginx
     restart: unless-stopped
     ports:
@@ -62,7 +62,7 @@ services:
         max-file: "4"
 
   oauth2-proxy:
-    image: quay.io/oauth2-proxy/oauth2-proxy:v7.6.0
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
     container_name: vm1-oauth2-proxy
     restart: unless-stopped
     command:
@@ -90,7 +90,7 @@ services:
         max-file: "4"
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.0
+    image: quay.io/keycloak/keycloak:26.8.3
     container_name: vm1-keycloak
     restart: unless-stopped
     command:
@@ -306,7 +306,7 @@ services:
         max-file: "4"
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.8-alpine
+    image: clickhouse/clickhouse-server:26.11-alpine
     container_name: vm1-clickhouse
     restart: unless-stopped
     environment:
@@ -349,7 +349,7 @@ services:
       - cross-vm
 
   verdaccio:
-    image: verdaccio/verdaccio:7.1.3
+    image: verdaccio/verdaccio:7.2.0
     container_name: vm1-verdaccio
     restart: unless-stopped
     volumes:

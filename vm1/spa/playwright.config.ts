@@ -23,9 +23,13 @@
  *    Safari на устройствах; лишних платформ не добавлено.
  */
 
+import { loadEnv } from 'vite'
 import { defineConfig, devices } from '@playwright/test'
 
-const BASE_URL = process.env.E2E_BASE_URL ?? 'https://factory.corp.example.com'
+const env = loadEnv('test', process.cwd(), '')
+const BASE_DOMAIN = env.BASE_DOMAIN
+if (!BASE_DOMAIN) throw new Error('BASE_DOMAIN is missing; run python init_project.py')
+const BASE_URL = `https://factory.${BASE_DOMAIN}`
 const STORAGE_STATE = process.env.E2E_STORAGE_STATE
 
 export default defineConfig({

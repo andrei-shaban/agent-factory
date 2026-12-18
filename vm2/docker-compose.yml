@@ -212,7 +212,7 @@ services:
         max-file: "4"
 
   seaweedfs-master:
-    image: chrislusf/seaweedfs@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15
+    image: chrislusf/seaweedfs:4.58
     container_name: vm2-seaweedfs-master
     restart: unless-stopped
     command:
@@ -242,7 +242,7 @@ services:
         max-file: "4"
 
   seaweedfs-volume:
-    image: chrislusf/seaweedfs@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15
+    image: chrislusf/seaweedfs:4.58
     container_name: vm2-seaweedfs-volume
     restart: unless-stopped
     command:
@@ -275,7 +275,7 @@ services:
         max-file: "4"
 
   seaweedfs-filer:
-    image: chrislusf/seaweedfs@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15
+    image: chrislusf/seaweedfs:4.58
     container_name: vm2-seaweedfs-filer
     restart: unless-stopped
     command:
@@ -312,7 +312,7 @@ services:
         max-file: "4"
 
   seaweedfs-s3:
-    image: chrislusf/seaweedfs@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15
+    image: chrislusf/seaweedfs:4.58
     container_name: vm2-seaweedfs-s3
     restart: unless-stopped
     command:
