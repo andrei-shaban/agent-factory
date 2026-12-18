@@ -306,7 +306,7 @@ services:
         max-file: "4"
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.11-alpine
+    image: clickhouse/clickhouse-server:26.8-alpine
     container_name: vm1-clickhouse
     restart: unless-stopped
     environment:
